@@ -242,8 +242,8 @@ final class InputController: IMKInputController {
     /// proxy without the field's content type (`NSTextContentType` .password, .oneTimeCode), so a
     /// one-time code field that doesn't turn it on is an ordinary field. Asked at every key and
     /// modifier, before anything is committed (and learned) by it.
-    @MainActor private func noteSensitive() {
-        let learning = !IsSecureEventInputEnabled()
+    @MainActor private func noteSensitive(masked: Bool = false) {
+        let learning = !IsSecureEventInputEnabled() && !masked
         if Runtime.shared.engine.learning != learning {
             log.info("secure input \(learning ? "off" : "on", privacy: .public): learning \(learning ? "on" : "off", privacy: .public)")
         }
@@ -283,6 +283,10 @@ final class InputController: IMKInputController {
                     client.insertText(session.keys, replacementRange: marked)
                 }
                 // As the system's commitComposition on a field change, with no client to write to.
+                // KoEnJa: what was typed before the field was seen may be the password's start
+                // (LINE never turns Secure Event Input on): nothing is learned from it. The next
+                // key's noteSensitive() turns learning back on.
+                noteSensitive(masked: true)
                 session.commitForNewContext(client: nil)
                 StripHUD.hide(force: true)
             }
