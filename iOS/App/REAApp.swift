@@ -13,6 +13,9 @@ struct SettingsView: View {
     @State private var text = ""
     /// `-focusTry` (debug launches): opens the keyboard in the try field, for screenshots.
     @FocusState private var trying: Bool
+    /// The keyboard saved nothing for three days (KeyboardSaved), as of the last time the app came to the front.
+    @State private var keyboardStale = false
+    @Environment(\.scenePhase) private var scenePhase
     @AppStorage(KeyFeedback.soundKey, store: LanguagePreferences.defaults) private var sound = true
     @AppStorage(KeyFeedback.hapticsKey, store: LanguagePreferences.defaults) private var haptics = true
 
@@ -21,6 +24,9 @@ struct SettingsView: View {
             Form {
                 if Self.screenshot { trySection }
                 Section("키보드 켜기") {
+                    if keyboardStale {
+                        Label("키보드가 최근 3일 동안 아무것도 저장하지 않았습니다. 그동안 한영일을 썼다면 설정에서 한영일의 전체 접근 허용을 껐다가 다시 켜 주세요. 저장되지 않는 동안에는 터치 학습과 고친 단어가 남지 않습니다.", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                    }
                     Button("설정 열기") { UIApplication.shared.open(URL(string: UIApplication.openSettingsURLString)!) }
                         .accessibilityIdentifier("openSettings")
                     DisclosureGroup("설정 방법", isExpanded: $showingSteps) {
@@ -110,7 +116,8 @@ struct SettingsView: View {
             .navigationTitle("한영일")
             .onChange(of: preferences) { $0.save() }
             .sheet(isPresented: $choosingSetup) { setupSheet }
-            .onAppear { trying = Self.screenshot }
+            .onAppear { trying = Self.screenshot; keyboardStale = KeyboardSaved.isStale }
+            .onChange(of: scenePhase) { if $0 == .active { keyboardStale = KeyboardSaved.isStale } }
         }
     }
 
@@ -287,10 +294,8 @@ struct SlipLogView: View {
         }
         .navigationTitle("오타 기록")
         .toolbar {
-            if let url = SlipLog.url, FileManager.default.fileExists(atPath: url.path) {
+            if let url = SlipLog.url, !text.isEmpty {
                 ShareLink(item: url) { Label("공유", systemImage: "square.and.arrow.up") }
-            } else if !text.isEmpty { // kept in the settings: the file couldn't be written
-                ShareLink(item: text) { Label("공유", systemImage: "square.and.arrow.up") }
             }
             Button("비우기", role: .destructive) { SlipLog.clear(); text = "" }
         }

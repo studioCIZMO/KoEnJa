@@ -170,6 +170,7 @@ final class KeyboardViewController: UIInputViewController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        KeyboardSaved.note()
         let current = LanguagePreferences.load()
         if current != Self.preferences {
             Self.preferences = current

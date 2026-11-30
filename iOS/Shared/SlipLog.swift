@@ -17,8 +17,7 @@ enum SlipLog {
     }()
 
     static func write(_ line: @autoclosure () -> String) {
-        guard let url else { return unwritable(line(), CocoaError(.fileNoSuchFile)) } // no container
-        guard let data = "\(stamp.string(from: Date())) \(line())\n".data(using: .utf8) else { return }
+        guard let url, let data = "\(stamp.string(from: Date())) \(line())\n".data(using: .utf8) else { return }
         do {
             let handle = try FileHandle(forWritingTo: url)
             defer { try? handle.close() }
@@ -32,40 +31,11 @@ enum SlipLog {
                 try Data(tail).write(to: url, options: .atomic) // a new file: excluded again below
                 excludeFromBackup(url)
             }
-        } catch let first {
-            do { // no file yet
-                try data.write(to: url)
-                excludeFromBackup(url)
-            } catch {
-                unwritable(line(), error, first)
-            }
+        } catch {
+            try? data.write(to: url) // no file yet (or unwritable: then nothing is logged)
+            excludeFromBackup(url)
         }
     }
-
-    /// The file can't be written: on the user's iPhone (TestFlight 1.0.8, Full Access on) the
-    /// keyboard's settings reached the App Group and slips.log never did. Why goes to the
-    /// settings ("slipLogError", read with devicectl), and the lines of one retyped key (SLIP,
-    /// LEARN) are kept there instead ("slipLogKept"); the settings are in backups, so the lines
-    /// with words (RETYPE, PICK, FIX, EDGE) and the run of touched keys (NEAR) are not.
-    /// ponytail: the whole kept text is set again per line, 16 KB at most; a buffer flushed on
-    /// viewWillDisappear if typing ever feels it.
-    private static func unwritable(_ line: String, _ error: Error, _ first: Error? = nil) {
-        guard let defaults = LanguagePreferences.defaults else { return }
-        func code(_ error: Error?) -> String {
-            guard let e = error as NSError? else { return "-" }
-            return "\(e.domain) \(e.code)" + ((e.userInfo[NSUnderlyingErrorKey] as? NSError).map { " (\($0.domain) \($0.code))" } ?? "")
-        }
-        let why = "\(stamp.string(from: Date()).prefix(5)) write: \(code(error)); open: \(code(first))"
-        if defaults.string(forKey: errorKey) != why { defaults.set(why, forKey: errorKey) }
-        guard ["SLIP", "LEARN"].contains(where: line.hasPrefix) else { return }
-        var kept = (defaults.string(forKey: keptKey) ?? "") + "\(stamp.string(from: Date())) \(line)\n"
-        if kept.utf8.count > keptCap, let cut = kept.dropFirst(kept.count / 2).firstIndex(of: "\n") {
-            kept = String(kept[kept.index(after: cut)...])
-        }
-        defaults.set(kept, forKey: keptKey)
-    }
-
-    static let errorKey = "slipLogError", keptKey = "slipLogKept", keptCap = 16 * 1024
 
     /// Set once this process has excluded the file; a failure is retried on the next write.
     private static var excluded = false
@@ -78,15 +48,9 @@ enum SlipLog {
         excluded = (try? file.setResourceValues(values)) != nil
     }
 
-    /// The file, then what was kept in the settings when it couldn't be written.
-    static func read() -> String {
-        (url.flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? "") + (LanguagePreferences.defaults?.string(forKey: keptKey) ?? "")
-    }
+    static func read() -> String { url.flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? "" }
 
-    static func clear() {
-        url.map { try? FileManager.default.removeItem(at: $0) }
-        LanguagePreferences.defaults?.removeObject(forKey: keptKey)
-    }
+    static func clear() { url.map { try? FileManager.default.removeItem(at: $0) } }
 
     /// "k→l: 12" lines from the SLIP events, most frequent first: which keys get mistyped for which.
     static func summary(_ text: String) -> [(pair: String, count: Int)] {

@@ -103,3 +103,32 @@ enum Shortcuts {
     /// Keys a shortcut can have: letters a–z, up to 32 (what the keyboard's letter keys type).
     static func isValid(_ keys: String) -> Bool { (1...32).contains(keys.count) && keys.allSatisfy { ("a"..."z").contains($0) } }
 }
+
+/// When the keyboard last wrote to the App Group ("kbSaved", seconds since 1970; at most once an
+/// hour, as it appears). On the user's iPhone (1.0.8) Full Access showed as on and nothing the
+/// keyboard wrote arrived for a week, until it was turned off and on: touch learning, personal
+/// fixes and the slip log were lost without a sign. The app warns when this is `staleDays` old
+/// though the keyboard was set up (it has saved before, or the app's settings were).
+enum KeyboardSaved {
+    static let key = "kbSaved", staleDays = 3.0
+
+    static func note(now: Date = Date()) {
+        guard let defaults = LanguagePreferences.defaults, now.timeIntervalSince1970 - defaults.double(forKey: key) > 3600 else { return }
+        defaults.set(now.timeIntervalSince1970, forKey: key)
+    }
+
+    /// Never saved counts from the first time the app asked ("kbSavedAsked"), so a new install
+    /// isn't warned before three days.
+    static var isStale: Bool {
+        guard let defaults = LanguagePreferences.defaults else { return false }
+        let now = Date().timeIntervalSince1970, asked = defaults.double(forKey: "kbSavedAsked")
+        if asked == 0 { defaults.set(now, forKey: "kbSavedAsked") }
+        return isStale(saved: defaults.double(forKey: key), asked: asked, now: now)
+    }
+
+    /// `saved`, `asked`: seconds since 1970, 0 for never.
+    static func isStale(saved: Double, asked: Double, now: Double) -> Bool {
+        let since = saved > 0 ? saved : asked
+        return since > 0 && now - since > staleDays * 86400
+    }
+}

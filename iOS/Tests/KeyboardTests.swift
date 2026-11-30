@@ -445,6 +445,17 @@ final class KeyboardTests: XCTestCase {
         }
         return kr == KERN_SUCCESS ? Int(info.phys_footprint) / 1_048_576 : -1
     }
+
+    /// The app's warning: the keyboard saved nothing for three days, counted from the app's first
+    /// look when it never has; not before, and not on a new install.
+    func testKeyboardSavedGoesStaleAfterThreeDays() {
+        let day = 86400.0, now = 100 * day
+        XCTAssertFalse(KeyboardSaved.isStale(saved: 0, asked: 0, now: now))
+        XCTAssertFalse(KeyboardSaved.isStale(saved: 0, asked: now - 2 * day, now: now))
+        XCTAssertTrue(KeyboardSaved.isStale(saved: 0, asked: now - 4 * day, now: now))
+        XCTAssertFalse(KeyboardSaved.isStale(saved: now - day, asked: now - 30 * day, now: now))
+        XCTAssertTrue(KeyboardSaved.isStale(saved: now - 4 * day, asked: now - 30 * day, now: now))
+    }
 }
 
 extension UIView {
