@@ -414,6 +414,45 @@ final class KeyboardTests: XCTestCase {
         XCTAssertTrue(PersonalFixes.load().isEmpty)
     }
 
+    /// The switch key held (`Key.guess`): the Korean word just typed, one slip from a word, shows that
+    /// word in its place with the rest listed; ⌫ puts the typed word back; a tap on one keeps it. With
+    /// typo fixing on, a word that can't be Korean as typed goes in fixed at its end by itself.
+    func testSlipGuessesReplaceTheWord() {
+        let session = KeyboardViewController.makeSession(converter: nil, preferences: Self.all)
+        let proxy = FakeProxy(), client = ProxyClient(proxy: proxy)
+        session.activate(app: nil)
+        type("clekkr ", into: session, client) // 치다가 with two keys the other way round
+        let typed = proxy.text
+        XCTAssertNotEqual(typed, "치다가 ")
+        XCTAssertTrue(session.canGuess)
+        XCTAssertTrue(session.handle(.guess, client: client))
+        XCTAssertEqual(session.guesses?.texts.first, "치다가")
+        XCTAssertEqual(session.guesses?.selected, 0)
+        XCTAssertEqual(proxy.text, "치다가 ")
+        XCTAssertTrue(session.handle(.delete, client: client), "⌫ puts the word back")
+        XCTAssertEqual(proxy.text, typed)
+        XCTAssertNil(session.guesses)
+        XCTAssertTrue(session.handle(.guess, client: client))
+        session.pickGuess(0, client: client)
+        XCTAssertEqual(proxy.text, "치다가 ")
+        XCTAssertNil(session.guesses)
+        // the cursor moved past other text while the guesses are listed: ⌫ touches nothing
+        type("clekkr ", into: session, client)
+        XCTAssertTrue(session.handle(.guess, client: client))
+        proxy.text += "뒤에"
+        XCTAssertTrue(session.handle(.delete, client: client))
+        XCTAssertEqual(proxy.text, "치다가 치다가 뒤에")
+
+        var fixing = Self.all
+        fixing.fixSlips = true
+        let fixer = KeyboardViewController.makeSession(converter: nil, preferences: fixing)
+        let p2 = FakeProxy(), c2 = ProxyClient(proxy: p2)
+        fixer.activate(app: nil)
+        type("clekkr ", into: fixer, c2)
+        XCTAssertEqual(p2.text, "치다가 ", "fixed at the word's end without asking")
+        XCTAssertNotNil(fixer.fixedSlip)
+    }
+
     func testControllerDropsKeysOffScreen() {
         let start = footprintMB()
         weak var button: UIView?

@@ -12,8 +12,10 @@ import UIKit
 /// measured in the text before the cursor that the proxy shares (UTF-16, like NSString).
 /// InputSession only ever replaces ranges that end at the cursor (the digits before a phrase,
 /// the word committed just before), and those are deleted back from the cursor.
-/// ponytail: a range that doesn't end at the cursor is treated as if it did; move the cursor
-/// with adjustTextPosition if the session ever starts using one.
+/// A range that doesn't end at the cursor (the user moved it after a word went in, then ⌫ on
+/// the guesses listed for it) is left alone: deleting from the cursor would take other text.
+/// ponytail: left alone, not reached; move the cursor with adjustTextPosition if the session
+/// ever needs one.
 @MainActor
 final class ProxyClient: TextClient {
     let proxy: UITextDocumentProxy
@@ -39,7 +41,7 @@ final class ProxyClient: TextClient {
 
     func setMarkedText(_ text: String, replacing range: NSRange) {
         TraceLog.write("setMarked [\(text)] replacing \(range) \(context)")
-        deleteBack(range)
+        guard deleteBack(range) else { return }
         setMarkedText(text)
     }
 
@@ -47,7 +49,7 @@ final class ProxyClient: TextClient {
         TraceLog.write("insert [\(text)] replacing \(range.map { "\($0)" } ?? "nil") \(context)")
         defer { TraceLog.write("  after \(context)") }
         if let range {
-            deleteBack(range)
+            guard deleteBack(range) else { return }
             proxy.insertText(text)
         } else {
             replaceMarked(with: text) // the word turns into the committed text
@@ -112,14 +114,22 @@ final class ProxyClient: TextClient {
     }
 
     /// deleteBackward removes one character (grapheme) at a time.
-    /// Deletes `range`, which ends at the cursor, the word being composed included (3じ before 3時):
-    /// measured before the word goes, which shortens the text it's measured in (3ji gave 33時).
-    private func deleteBack(_ range: NSRange) {
+    /// Deletes `range`, which must end at the cursor with nothing selected (false: it doesn't, and
+    /// nothing is touched; deleteBackward would take the selection first), the word being composed
+    /// included (3じ before 3時): measured before the word goes, which shortens the text it's
+    /// measured in (3ji gave 33時).
+    private func deleteBack(_ range: NSRange) -> Bool {
+        guard NSMaxRange(range) == ((proxy.documentContextBeforeInput ?? "") as NSString).length,
+              (proxy.selectedText ?? "").isEmpty else {
+            TraceLog.write("  deleteBack \(range) NOT AT CURSOR \(context)")
+            return false
+        }
         let text = text(in: range)
         let word = marked.count
         replaceMarked(with: "")
-        guard let text else { return TraceLog.write("  deleteBack \(range) NO TEXT \(context)") }
+        guard let text else { TraceLog.write("  deleteBack \(range) NO TEXT \(context)"); return true }
         TraceLog.write("  deleteBack \(text.count) [\(text)]")
         for _ in 0..<max(text.count - word, 0) { proxy.deleteBackward() }
+        return true
     }
 }

@@ -77,12 +77,13 @@ struct SettingsView: View {
                     Toggle("주변 키 후보", isOn: $preferences.nearbyKeys)
                     Toggle("내 터치에 맞추기", isOn: $preferences.adaptToTouch)
                     Toggle("위로 쓸어 기호 입력", isOn: $preferences.swipeSymbols)
+                    Toggle("오타 자동 고침 (한국어)", isOn: $preferences.fixSlips)
                     Button("터치 학습 지우기", role: .destructive) { TouchCalibration.clear() }
                     NavigationLink("오타 기록") { SlipLogView() }
                 } header: {
                     Text("오타 도움")
                 } footer: {
-                    Text("주변 키 후보: 옆 키 쪽을 누른 단어에 그 키로 만든 단어를 후보로 보여 줍니다(자동으로 바꾸지는 않습니다). 내 터치에 맞추기: 고른 후보로 키마다 내가 누르는 위치를 배웁니다. 스페이스를 누른 채 좌우로 밀면 커서가 움직입니다.")
+                    Text("주변 키 후보: 옆 키 쪽을 누른 단어에 그 키로 만든 단어를 후보로 보여 줍니다(자동으로 바꾸지는 않습니다). 내 터치에 맞추기: 고른 후보로 키마다 내가 누르는 위치를 배웁니다. 스페이스를 누른 채 좌우로 밀면 커서가 움직입니다. 한あA를 길게 누르면 방금 친 한국어 단어를 오타 한 번(옆 키, 두 번 누름, 빠진 키, 순서 바뀜, Shift)을 되돌린 단어들로 바꿀 수 있고, 오타 자동 고침을 켜면 한국어가 될 수 없는 단어는 단어 끝에서 저절로 고쳐집니다(바로 ⌫하면 되돌림).")
                 }
 
                 shapeSection

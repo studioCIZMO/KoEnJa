@@ -71,7 +71,7 @@ final class KeyboardViewController: UIInputViewController {
         // (live conversion off by default: it guessed whole phrases wrong, はなしま → 話魔).
         let session = InputSession(engine: engine, converter: converter, japaneseEnabled: japanese != nil,
                                    liveConversion: preferences.liveConversion,
-                                   returnConfirmsOnly: preferences.returnConfirmsOnly)
+                                   returnConfirmsOnly: preferences.returnConfirmsOnly, fixSlips: preferences.fixSlips)
         session.fullWidthDigits = preferences.fullWidthDigits
         session.fullWidthSpace = preferences.fullWidthSpace
         return session
@@ -360,12 +360,16 @@ final class KeyboardViewController: UIInputViewController {
                 feedback(title)
                 let id = ObjectIdentifier(button)
                 downAt[id] = keyStack?.lastTouch ?? .zero
-                if title == "space" { cursorFrom = nil; return } // acts on release: dragged sideways, it moves the cursor
-                // another key while a space is held: that space goes first, as pressed
-                if let space = spaceKey, downAt[ObjectIdentifier(space)] != nil, gestured.insert(ObjectIdentifier(space)).inserted {
-                    tap("space")
+                // a key (space and the switch key included) while space or the switch key is held: the held
+                // one goes first, as pressed
+                for (held, name) in [(spaceKey, "space"), (switchKey, "한あA")] where held !== button {
+                    guard let held, downAt[ObjectIdentifier(held)] != nil, gestured.insert(ObjectIdentifier(held)).inserted else { continue }
+                    if held === switchKey { holding?.cancel(); holding = nil }
+                    tap(name)
                     lastInput = nil
                 }
+                if title == "space" { cursorFrom = nil; return } // acts on release: dragged sideways, it moves the cursor
+                if title == "한あA" { holdSwitch(button); return } // acts on release: held, it lists the word's guesses
                 if isCharacter { showPopup(over: button) }
                 let touch = letter?.isLetter == true && !numbers ? keyStack?.lastTouch : nil
                 if letter?.isLetter == true { keysBefore[id] = session.keys }
@@ -379,6 +383,11 @@ final class KeyboardViewController: UIInputViewController {
                     if downAt[id] != nil, !gestured.contains(id) { tap("space"); lastInput = nil }
                     cursorFrom = nil
                 }
+                if title == "한あA" {
+                    holding?.cancel()
+                    holding = nil
+                    if downAt[id] != nil, !gestured.contains(id) { tap("한あA"); lastInput = nil }
+                }
                 downAt[id] = nil
                 gestured.remove(id)
                 keysBefore[id] = nil
@@ -388,6 +397,7 @@ final class KeyboardViewController: UIInputViewController {
                 (downAt[id], keysBefore[id]) = (nil, nil)
                 gestured.remove(id)
                 if title == "space" { cursorFrom = nil }
+                if title == "한あA" { holding?.cancel(); holding = nil }
             }, for: .touchCancel)
             if isCharacter {
                 button.addAction(UIAction { [unowned self, unowned button] _ in
@@ -463,6 +473,26 @@ final class KeyboardViewController: UIInputViewController {
             }
         }, for: .touchDown)
         button.addAction(UIAction { [unowned self] _ in repeating?.cancel(); repeating = nil }, for: [.touchUpInside, .touchUpOutside, .touchCancel])
+    }
+
+    /// The switch key held: after 0.5s (as on the Mac) the Korean word just typed shows its first
+    /// guess in its place and the rest in the bar (`InputSession.Key.guess`, SlipGuesser); let go
+    /// sooner, it switches the word as a tap does. Only with a word to guess at (`canGuess`).
+    private var holding: Task<Void, Never>?
+
+    private func holdSwitch(_ button: UIButton) {
+        holding?.cancel()
+        guard session.canGuess else { return }
+        holding = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            guard !Task.isCancelled, let self, downAt[ObjectIdentifier(button)] != nil,
+                  gestured.insert(ObjectIdentifier(button)).inserted else { return }
+            holding = nil
+            lastInput = nil
+            feedback("한あA")
+            send(.guess)
+            flushCandidates()
+        }
     }
 
     // MARK: - Swipes
@@ -885,6 +915,18 @@ final class KeyboardViewController: UIInputViewController {
         pendingCandidates?.cancel()
         pendingCandidates = nil
         entries = []
+        if let guesses = session.guesses {
+            // the long press's guesses for the word just typed, the one in its place selected
+            suggestions = Suggestions()
+            if guesses.texts.isEmpty { addCandidate(Self.noGuesses, selected: false) {} }
+            for (index, text) in guesses.texts.enumerated() {
+                addCandidate(text, selected: index == guesses.selected, changed: guesses.changed[index]) { [unowned self] in
+                    session.pickGuess(index, client: client)
+                }
+            }
+            return showEntries()
+        }
+        if let fixed = session.fixedSlip { addCandidate("✦ " + fixed, selected: false) {} } // put in at the word's end (fixSlips)
         let conversion = session.conversion
         let candidates = conversion?.candidates ?? Array(session.typingCandidates.prefix(30))
         for (index, candidate) in candidates.enumerated() {
@@ -898,7 +940,7 @@ final class KeyboardViewController: UIInputViewController {
         }
         // a text shortcut typed (brb): its phrase first, put in with a space when picked
         if let phrase = Self.shortcuts[session.keys.lowercased()] {
-            entries.insert((phrase, false, { [unowned self] in
+            entries.insert((phrase, false, nil, { [unowned self] in
                 replaceWord(with: phrase)
                 textDocumentProxy.insertText(" ")
             }), at: 0)
@@ -959,8 +1001,15 @@ final class KeyboardViewController: UIInputViewController {
         showEntries()
     }
 
-    /** The bar's buttons: (text, selected, what a tap does), and what they show now. */
-    private var entries: [(text: String, selected: Bool, action: () -> Void)] = []
+    /** The bar's buttons: (text, selected, the characters a guess changed, what a tap does), and what they show now. */
+    private var entries: [(text: String, selected: Bool, changed: Range<Int>?, action: () -> Void)] = []
+    /// The bar when the long press found nothing to guess, in the device's language.
+    /// ponytail: the keyboard's only words; a strings table when it gets more.
+    private static let noGuesses: String = switch Locale.current.language.languageCode?.identifier {
+        case "ko": "고칠 오타 없음"
+        case "ja": "候補なし"
+        default: "No guesses"
+    }
     private var shown: [String] = []
     private var actions: [() -> Void] = []
 
@@ -968,11 +1017,11 @@ final class KeyboardViewController: UIInputViewController {
     /// up to 30 buttons with their text and layout were made again after every key).
     private func showEntries() {
         actions = entries.map(\.action)
-        let now = entries.map { ($0.selected ? "1" : "0") + $0.text }
+        let now = entries.map { ($0.selected ? "1" : "0") + ($0.changed.map { "\($0)" } ?? "") + $0.text }
         guard now != shown || candidateRow.arrangedSubviews.count != now.count else { return }
         shown = now
         candidateRow.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        for (index, entry) in entries.enumerated() { addButton(entry.text, selected: entry.selected, index: index) }
+        for (index, entry) in entries.enumerated() { addButton(entry.text, selected: entry.selected, changed: entry.changed, index: index) }
         (candidateRow.superview as? UIScrollView)?.contentOffset = .zero
     }
 
@@ -1005,13 +1054,21 @@ final class KeyboardViewController: UIInputViewController {
         client.insertText(text, replacing: nil)
     }
 
-    private func addCandidate(_ text: String, selected: Bool, action: @escaping () -> Void) {
-        entries.append((text, selected, action))
+    private func addCandidate(_ text: String, selected: Bool, changed: Range<Int>? = nil, action: @escaping () -> Void) {
+        entries.append((text, selected, changed, action))
     }
 
-    private func addButton(_ text: String, selected: Bool, index: Int) {
+    /// `changed`: the characters (of `text`) a guess differs in from the word as typed, in bold.
+    private func addButton(_ text: String, selected: Bool, changed: Range<Int>?, index: Int) {
         var config = selected ? UIButton.Configuration.filled() : UIButton.Configuration.plain()
-        config.attributedTitle = AttributedString(text, attributes: .init([.font: Self.font(20)]))
+        var title = AttributedString(text, attributes: .init([.font: Self.font(20)]))
+        if let changed, !changed.isEmpty, changed.upperBound <= text.count {
+            let range = title.index(title.startIndex, offsetByCharacters: changed.lowerBound)
+                ..< title.index(title.startIndex, offsetByCharacters: changed.upperBound)
+            title[range].uiKit.font = .boldSystemFont(ofSize: 20 * Self.scale)
+            if !selected { title[range].uiKit.foregroundColor = .tintColor }
+        }
+        config.attributedTitle = title
         config.baseForegroundColor = selected ? .systemBackground : .label
         config.baseBackgroundColor = .label
         let button = UIButton(configuration: config)

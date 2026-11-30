@@ -439,6 +439,7 @@ Shift+Space or Ctrl+Space instead. For Ctrl+Shift, turn off Windows' Ctrl+Shift 
 ### iOS
 
 - **The `한あA` key** puts the current word in its next language. Right after Space, it changes the word just committed.
+- **Hold the `한あA` key** (0.5 s) to replace the Korean word just typed with words one slip away (a neighbor key, a key twice, a key missed, two swapped, Shift), as the Mac's [typo guesses](#typo-guesses). The first goes in the word's place, the rest in the candidate bar; ⌫ puts the typed word back. With **Fix typos automatically** on in the app's settings, a word that can't be Korean as typed is fixed at its end by itself.
 - You choose your languages and their order in the app. The first one takes an ambiguous word.
 - While you type Japanese, the candidate bar shows conversions; after a commit it shows what usually comes next.
 - **Suggestions & Correction** (in the app's settings): turn off suggestions, autocorrect, edge-touch correction or next-word prediction one by one. A feature that is off isn't computed, so typing gets lighter.

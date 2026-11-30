@@ -23,6 +23,9 @@ struct LanguagePreferences: Equatable {
     var fullWidthDigits = false
     var fullWidthSpace = false
     var liveConversion = false
+    /// A Korean word that can't be Korean as typed, one slip from a word, goes in as that word at its
+    /// end (SeamtypeCore's SlipGuesser.autoFix); off, the switch key held still lists the guesses.
+    var fixSlips = false
     /// The keyboard's own helpers, each work on the main thread between keys; off = not computed
     /// at all (the spell checker isn't even loaded when suggestions and autocorrect are both off).
     var suggestions = true
@@ -36,7 +39,7 @@ struct LanguagePreferences: Equatable {
     var swipeSymbols = true
     private static let options: [(String, WritableKeyPath<Self, Bool>)] = [
         ("returnConfirmsOnly", \.returnConfirmsOnly), ("fullWidthDigits", \.fullWidthDigits),
-        ("fullWidthSpace", \.fullWidthSpace), ("liveConversion", \.liveConversion),
+        ("fullWidthSpace", \.fullWidthSpace), ("liveConversion", \.liveConversion), ("fixSlips", \.fixSlips),
         ("suggestions", \.suggestions), ("autocorrect", \.autocorrect),
         ("touchCorrection", \.touchCorrection), ("nextWords", \.nextWords),
         ("nearbyKeys", \.nearbyKeys), ("adaptToTouch", \.adaptToTouch), ("swipeSymbols", \.swipeSymbols),
