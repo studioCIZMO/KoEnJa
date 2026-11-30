@@ -53,7 +53,7 @@ clang++ -std=c++20 -O2 -Wall -ffp-contract=off Windows/engine/src/*.cpp Windows/
 골든 재생성(엔진 동작이 바뀌었을 때만): `cd Android/tools/golden && swift run -c release golden ../../engine/src/test/resources/golden_input.txt ../../engine/src/test/resources/golden.tsv`. golden_input은 **빈 줄 외 모든 줄을 키로 침**(주석 불가, `#reset`은 새 필드). Swift/Kotlin/clang/MSVC(CI) 넷이 한 줄도 다르면 안 됨.
 
 ### Codex 리뷰(모든 변경에 1회)
-`codex exec --sandbox read-only -C <repo> --skip-git-repo-check -o out.md "<프롬프트>"`. codex는 nvm 아래(`~/.nvm/versions/node/*/bin/codex`) — 에이전트 셸에 PATH가 없으면 직접 경로로. **11/30부터 `-m gpt-5.6-terra -c model_reasoning_effort=high`를 붙일 것**: 이 Mac의 codex 로그인이 11/30 22:42에 바뀌어 요금제가 free로 나오고(`~/.codex/auth.json` id_token의 chatgpt_plan_type), 설정 기본 모델 `gpt-6-astra`는 "not supported when using Codex with a ChatGPT account"로 거절됨. 쓸 수 있는 모델은 `~/.codex/models_cache.json`의 visibility=list(gpt-6-luna, gpt-5.6-terra, gpt-5.6-luna). 전역 `~/.codex/config.toml`은 건드리지 않음.
+`codex exec --sandbox read-only -C <repo> --skip-git-repo-check -o out.md "<프롬프트>"`. codex는 nvm 아래(`~/.nvm/versions/node/*/bin/codex`) — 에이전트 셸에 PATH가 없으면 직접 경로로. **이 Mac에서는 `CODEX_HOME="$HOME/Library/Application Support/orca/codex-accounts/0c39f67e-ed54-4fa8-b79a-dae39160e782/home"`를 붙일 것**(Orca가 관리하는 pro 계정; `orca account list`로 id 확인). 시스템 로그인(`~/.codex`)은 11/30에 free 요금제 계정으로 바뀌어 `gpt-6-astra`가 "not supported when using Codex with a ChatGPT account"로 거절됐고, 사용자 요청으로 그 계정을 로그아웃함 → 지금 `~/.codex`에는 로그인이 없음(free 계정으로는 `-m gpt-5.6-terra`가 됐음).
 
 ### Mac 릴리스 (0.3.14)
 ```sh
