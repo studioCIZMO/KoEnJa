@@ -275,7 +275,7 @@ struct SlipLogView: View {
             }
             Section {
                 if text.isEmpty {
-                    Text("아직 기록이 없습니다. 글자를 지우고 옆 키로 다시 치거나, 후보를 고르거나, 자동 고침이 일어나면 여기에 쌓입니다.").foregroundStyle(.secondary)
+                    Text("아직 기록이 없습니다. 글자를 지우고 옆 키로 다시 치거나, 후보를 고르거나, 자동 고침이 일어나면 여기에 쌓입니다. 며칠을 써도 비어 있으면 설정에서 한영일의 전체 접근 허용을 껐다가 다시 켜 보세요.").foregroundStyle(.secondary)
                 } else {
                     Text(text.split(separator: "\n").suffix(300).joined(separator: "\n")).font(.caption.monospaced()).textSelection(.enabled)
                 }
@@ -287,8 +287,10 @@ struct SlipLogView: View {
         }
         .navigationTitle("오타 기록")
         .toolbar {
-            if let url = SlipLog.url, !text.isEmpty {
+            if let url = SlipLog.url, FileManager.default.fileExists(atPath: url.path) {
                 ShareLink(item: url) { Label("공유", systemImage: "square.and.arrow.up") }
+            } else if !text.isEmpty { // kept in the settings: the file couldn't be written
+                ShareLink(item: text) { Label("공유", systemImage: "square.and.arrow.up") }
             }
             Button("비우기", role: .destructive) { SlipLog.clear(); text = "" }
         }
