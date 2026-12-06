@@ -1043,14 +1043,16 @@ final class KeyStack: UIStackView {
     /// When the latest touch happened (system uptime), to trace how long it waited for us.
     private(set) var lastTouchTime: TimeInterval?
 
-    /// Where touches are counted from, relative to where they land. Six days of the user's own
-    /// slips on the phone (TouchCalibration's LEARN samples + same-row SLIPs, n=20, 2026-12-06)
-    /// land a median 8pt below key centers, so the hit point is lifted 6pt — a touch landing low
-    /// is read for the key it was aimed at, and near a row boundary the row above wins. The
-    /// horizontal miss is a per-key splay (outer keys hit outward: k +37, f/r −36), too uneven
-    /// for one shift, so TouchCalibration takes it per key.
-    /// ponytail: one fixed vertical shift, tuned to real use; per-key calibration takes the rest.
-    static let touchShift = CGVector(dx: 0, dy: -6)
+    /// Where touches are counted from, relative to where they land. Kept at zero: replaying the
+    /// user's own 6-day slip log (20 corrected misses) through this hit-test, no vertical shift
+    /// (−2…−12) corrects a single one — the misses are the finger landing inside an adjacent key
+    /// (mostly a horizontal neighbour; the few vertical ones split both ways), which only per-key
+    /// TouchCalibration can move. The apparent 8pt-low bias was in the successful hits, not the
+    /// misses, so a global lift only shifts the row boundary with no win and makes the few
+    /// under-reached lower-row taps (t aimed at f) slightly worse.
+    /// ponytail: per-key TouchCalibration carries it; no global shift until a miss log shows a
+    /// consistent boundary error (then record candidate distances and undo, not just the pair).
+    static let touchShift = CGVector(dx: 0, dy: 0)
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         let hit = super.hitTest(point, with: event)

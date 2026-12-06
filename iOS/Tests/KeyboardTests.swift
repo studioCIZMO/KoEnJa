@@ -392,6 +392,7 @@ final class KeyboardTests: XCTestCase {
         window.rootViewController = nil
     }
 
+
     func testPersonalFixes() {
         let c = PersonalFixes.isCorrection
         XCTAssertTrue(c("rlfk", "rlla"), "one key retyped")
