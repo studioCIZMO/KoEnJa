@@ -52,7 +52,10 @@ struct KeyShape: Equatable {
 /// their average, at most `maxShift` of the key's size each way (KeyStack.hitTest).
 /// In the App Group ("touchCalibration": "key:count:sumX:sumY;…", in pt).
 final class TouchCalibration {
-    static let key = "touchCalibration", minSamples = 8.0, maxShift = 0.3
+    // ponytail: minSamples 6, not 8 — six days of the user's slips gave a key 1–2 samples, so the
+    // per-key splay (k hit +37pt right, f/r −36 left) would take a month to kick in at 8; maxShift
+    // caps a bad average at 0.3 of the key, so a lower bar is bounded-safe.
+    static let key = "touchCalibration", minSamples = 6.0, maxShift = 0.3
     private var samples: [Character: (n: Double, x: Double, y: Double)] = [:]
 
     init() {
@@ -81,6 +84,18 @@ final class TouchCalibration {
     func samples(_ key: Character) -> Int { Int(samples[key]?.n ?? 0) }
 
     static func clear() { LanguagePreferences.defaults?.removeObject(forKey: key) }
+
+    /// Each sample is a residual after the global KeyStack.touchShift, so samples learned under a
+    /// different shift measure from a different zero. When the shift changes, the stored sums are
+    /// cleared once (keyed on the shift's dy); fresh samples then build up consistently.
+    static func resetIfShiftChanged(_ shiftY: Double) {
+        let d = LanguagePreferences.defaults
+        if d?.object(forKey: shiftKey) as? Double != shiftY {
+            d?.removeObject(forKey: key)
+            d?.set(shiftY, forKey: shiftKey)
+        }
+    }
+    static let shiftKey = "touchCalibrationShift"
 }
 
 /// Text shortcuts ("brb" → "Be right back"), in the order added: lines of keys TAB phrase

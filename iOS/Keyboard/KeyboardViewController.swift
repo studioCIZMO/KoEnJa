@@ -190,6 +190,7 @@ final class KeyboardViewController: UIInputViewController {
             buildKeys()
         }
         Self.shortcuts = Dictionary(Shortcuts.load().map { ($0.keys, $0.phrase) }, uniquingKeysWith: { a, _ in a })
+        TouchCalibration.resetIfShiftChanged(KeyStack.touchShift.dy) // old samples were residuals of a different shift
         calibration = TouchCalibration()
         checkSensitive()
         forgetTouches()
@@ -1042,11 +1043,14 @@ final class KeyStack: UIStackView {
     /// When the latest touch happened (system uptime), to trace how long it waited for us.
     private(set) var lastTouchTime: TimeInterval?
 
-    /// Where touches are counted from, relative to where they land. Traced touches landed 3-6pt
-    /// below key centers while our rows sat 4pt above the system keyboard's; with the rows where
-    /// the system puts them, the traced offset averages out to none.
-    /// ponytail: one fixed shift; calibrate from the touch offsets traced with each key.
-    static let touchShift = CGVector(dx: 0, dy: 0)
+    /// Where touches are counted from, relative to where they land. Six days of the user's own
+    /// slips on the phone (TouchCalibration's LEARN samples + same-row SLIPs, n=20, 2026-12-06)
+    /// land a median 8pt below key centers, so the hit point is lifted 6pt — a touch landing low
+    /// is read for the key it was aimed at, and near a row boundary the row above wins. The
+    /// horizontal miss is a per-key splay (outer keys hit outward: k +37, f/r −36), too uneven
+    /// for one shift, so TouchCalibration takes it per key.
+    /// ponytail: one fixed vertical shift, tuned to real use; per-key calibration takes the rest.
+    static let touchShift = CGVector(dx: 0, dy: -6)
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         let hit = super.hitTest(point, with: event)

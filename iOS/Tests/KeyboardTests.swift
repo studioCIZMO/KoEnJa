@@ -301,8 +301,8 @@ final class KeyboardTests: XCTestCase {
         let gapX = CGPoint(x: (q.x + w.x) / 2 + letters[0].bounds.width / 2, y: q.y + 20)
         XCTAssertEqual(keyboard.view.hitTest(gapX, with: nil)?.accessibilityLabel.map { "qw".contains($0) }, true)
         XCTAssertEqual(keyboard.view.hitTest(CGPoint(x: q.x + 10, y: q.y + 44 + 5), with: nil)?.accessibilityLabel.map { "qa".contains($0) }, true)
-        // A touch in the gap goes to the nearer key: 3pt above the a key types a.
-        XCTAssertEqual(keyboard.view.hitTest(CGPoint(x: frame("a").midX, y: frame("a").minY - 3), with: nil)?.accessibilityLabel, "a")
+        // A touch in the gap goes to the nearer key: 3pt above the a key (in the shifted frame) types a.
+        XCTAssertEqual(keyboard.view.hitTest(CGPoint(x: frame("a").midX, y: frame("a").minY - 3 - KeyStack.touchShift.dy), with: nil)?.accessibilityLabel, "a")
         // The gap between z and x (a row inside a row) lands on one of them.
         let z = frame("z"), x = frame("x")
         XCTAssertEqual(keyboard.view.hitTest(CGPoint(x: (z.maxX + x.minX) / 2, y: z.midY), with: nil)?.accessibilityLabel.map { "zx".contains($0) }, true)
@@ -383,7 +383,7 @@ final class KeyboardTests: XCTestCase {
         XCTAssertEqual(hit(CGPoint(x: (frame("m").maxX + frame("delete").minX) / 2, y: frame("m").midY)), "m", "gap between m and delete")
         XCTAssertEqual(hit(CGPoint(x: frame("delete").minX - 0.5, y: frame("m").midY)), "m", "gap right next to delete")
         XCTAssertEqual(hit(CGPoint(x: 2, y: frame("shift").minY + 0.2)), "shift", "beyond shift at its height, not a")
-        XCTAssertEqual(hit(CGPoint(x: frame("m").midX + 4, y: (frame("m").maxY + frame("return").minY) / 2 + 2)), "return", "row gap nearer the bottom row")
+        XCTAssertEqual(hit(CGPoint(x: frame("m").midX + 4, y: (frame("m").maxY + frame("return").minY) / 2 + 2 - KeyStack.touchShift.dy)), "return", "row gap nearer the bottom row")
         stack.offsets[ObjectIdentifier(stack.keys.first { $0.accessibilityLabel == "q" }!)] = CGVector(dx: 0, dy: 12)
         XCTAssertEqual(hit(CGPoint(x: frame("q").midX, y: frame("q").maxY + 8)), "q", "a learned area wins over a margin")
         stack.offsets = [:]
@@ -444,6 +444,23 @@ final class KeyboardTests: XCTestCase {
             $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) }
         }
         return kr == KERN_SUCCESS ? Int(info.phys_footprint) / 1_048_576 : -1
+    }
+
+    /// Calibration is cleared once when the global touch shift changes (old samples were residuals
+    /// of a different shift), kept when it is unchanged.
+    func testCalibrationResetsWhenShiftChanges() {
+        TouchCalibration.clear()
+        LanguagePreferences.defaults?.removeObject(forKey: TouchCalibration.shiftKey)
+        let c = TouchCalibration(); c.add("k", dx: 10, dy: 10)
+        TouchCalibration.resetIfShiftChanged(-6) // no tag yet: clears and tags
+        XCTAssertEqual(TouchCalibration().samples("k"), 0)
+        let c2 = TouchCalibration(); c2.add("k", dx: 10, dy: 10)
+        TouchCalibration.resetIfShiftChanged(-6) // same shift: kept
+        XCTAssertEqual(TouchCalibration().samples("k"), 1)
+        TouchCalibration.resetIfShiftChanged(-3) // changed: cleared
+        XCTAssertEqual(TouchCalibration().samples("k"), 0)
+        TouchCalibration.clear()
+        LanguagePreferences.defaults?.removeObject(forKey: TouchCalibration.shiftKey)
     }
 
     /// The app's warning: the keyboard saved nothing for three days, counted from the app's first
