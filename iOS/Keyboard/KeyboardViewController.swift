@@ -22,7 +22,11 @@ final class KeyboardViewController: UIInputViewController {
     private var shifted = false
     /// 123 mode: the letter keys type digits and symbols.
     private var numbers = false
+    /// Within 123 mode, the second symbol page (#+=) is showing.
+    private var secondSymbols = false
     private weak var numbersKey: UIButton?
+    /// The shift key, which becomes the #+=/123 page switch while in 123 mode.
+    private weak var shiftKey: UIButton?
     private var letterKeys: [(button: UIButton, letter: Character)] = []
     private let candidateRow = UIStackView()
     /// Key sizes, activated once the keys are in the view (they're relative to its width).
@@ -99,6 +103,13 @@ final class KeyboardViewController: UIInputViewController {
     /// What the letter keys type in 123 mode, like the system keyboard's first symbol page.
     static let symbols: [Character: Character] = Dictionary(uniqueKeysWithValues: zip(
         "qwertyuiopasdfghjklzxcvbnm", "1234567890-/:;()₩&@.,?!'\"~"))
+    /// The second symbol page (#+=), reached from 123 by the key in the shift position, like the
+    /// system keyboard: brackets and math up top, then more symbols; the punctuation row is the
+    /// same as the first page.
+    static let symbols2: [Character: Character] = Dictionary(uniqueKeysWithValues: zip(
+        "qwertyuiopasdfghjklzxcvbnm", "[]{}#%^*+=" + "_\\|~<>$€£" + ".,?!'\"~"))
+    /// The symbol a letter types now: the second page when it is showing, else the first.
+    private func symbol(_ letter: Character) -> Character? { (secondSymbols ? Self.symbols2 : Self.symbols)[letter] }
 
     private static var keyCount = 0 // memory goes in the trace every 100 keys
     /// Keyboards alive in this process (in the trace on APPEAR): iOS should free closed ones.
@@ -302,6 +313,7 @@ final class KeyboardViewController: UIInputViewController {
         (downAt, keysBefore, gestured, lastInput) = ([:], [:], [], nil)
         shifted = false
         numbers = false
+        secondSymbols = false
     }
 
     private func makeRow(_ keys: [(String, CGFloat)]) -> UIStackView {
@@ -348,6 +360,7 @@ final class KeyboardViewController: UIInputViewController {
             button.configuration?.attributedTitle = Self.functionTitle(title, size: isCharacter ? 22 : 16)
         }
         if title == "한あA" { switchKey = button }
+        if title == "⇧" { shiftKey = button }
         if title == "123" { numbersKey = button }
         if title == "space" { spaceKey = button }
         if title == "🌐" {
@@ -532,7 +545,7 @@ final class KeyboardViewController: UIInputViewController {
     private func label(_ button: UIButton, _ letter: Character) {
         button.viewWithTag(Self.hintTag)?.isHidden = numbers || Self.preferences?.swipeSymbols == false
         if numbers {
-            button.configuration?.attributedTitle = Self.functionTitle(String(Self.symbols[letter]!), size: 22)
+            button.configuration?.attributedTitle = Self.functionTitle(String(symbol(letter)!), size: 22)
             button.configuration?.attributedSubtitle = nil
             return
         }
@@ -543,20 +556,29 @@ final class KeyboardViewController: UIInputViewController {
         button.configuration?.titlePadding = 0
     }
 
+    /// Relabel the letter keys and the shift key after the symbol mode or page changed. In 123 mode
+    /// the shift key is the page switch: #+= on the first page, 123 on the second; a letter otherwise.
+    private func updateSymbolKeys() {
+        letterKeys.forEach { label($0.button, $0.letter) }
+        shiftKey?.configuration?.attributedTitle = Self.functionTitle(numbers ? (secondSymbols ? "123" : "#+=") : "⇧", size: 16)
+    }
+
     // MARK: - Keys
 
     func tap(_ title: String, touch: CGPoint? = nil) {
         let key: InputSession.Key
         switch title {
         case "⇧":
-            shifted.toggle()
-            letterKeys.forEach { label($0.button, $0.letter) }
+            if numbers { secondSymbols.toggle() } // in 123 mode the shift key switches symbol pages
+            else { shifted.toggle() }
+            updateSymbolKeys()
             return
         case "123":
             numbers.toggle()
+            secondSymbols = false // 123 always opens the first page
             if shifted { shifted = false }
             numbersKey?.configuration?.attributedTitle = Self.functionTitle(numbers ? "ABC" : "123")
-            letterKeys.forEach { label($0.button, $0.letter) }
+            updateSymbolKeys()
             return
         case "⌫": key = .delete
         case "한あA": key = .cycle // always a switch key, unlike Esc (AppPolicy.standardSwitchKeys)
@@ -573,8 +595,8 @@ final class KeyboardViewController: UIInputViewController {
                 return
             }
             key = .enter
-        case _ where numbers && Self.symbols[title.first!] != nil:
-            let symbol = Self.symbols[title.first!]!
+        case _ where numbers && title.count == 1 && symbol(title.first!) != nil:
+            let symbol = symbol(title.first!)!
             if Self.wordEnds.contains(String(symbol)) { autocorrect() }
             key = .printable(symbol)
         default:

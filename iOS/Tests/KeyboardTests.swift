@@ -464,6 +464,37 @@ final class KeyboardTests: XCTestCase {
         LanguagePreferences.defaults?.removeObject(forKey: TouchCalibration.shiftKey)
     }
 
+
+    /// 123 shows the first symbol page; the shift key then flips to the second (#+=) page and back;
+    /// ABC returns to letters. Both pages cover all 26 letter keys.
+    func testSecondSymbolPage() {
+        XCTAssertEqual(KeyboardViewController.symbols.count, 26)
+        XCTAssertEqual(KeyboardViewController.symbols2.count, 26)
+        XCTAssertEqual(KeyboardViewController.symbols2["q"], "[")
+        XCTAssertEqual(KeyboardViewController.symbols2["l"], "£")
+        let keyboard = KeyboardViewController()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 237))
+        window.rootViewController = keyboard
+        window.makeKeyAndVisible()
+        keyboard.view.layoutIfNeeded()
+        func title(_ label: String) -> String? {
+            let b = keyboard.view.allSubviews.compactMap { $0 as? UIButton }.first { $0.accessibilityLabel == label }
+            return b?.configuration?.attributedTitle.map { String($0.characters) }
+        }
+        XCTAssertEqual(title("q").map { String($0.prefix(1)) }, "q", "letters mode")
+        keyboard.tap("123")
+        XCTAssertEqual(title("q"), "1", "first symbol page")
+        XCTAssertEqual(title("shift"), "#+=", "shift key becomes the page switch")
+        keyboard.tap("⇧")
+        XCTAssertEqual(title("q"), "[", "second symbol page")
+        XCTAssertEqual(title("shift"), "123")
+        keyboard.tap("⇧")
+        XCTAssertEqual(title("q"), "1", "back to the first page")
+        keyboard.tap("123")
+        XCTAssertEqual(title("shift"), "⇧", "ABC restores the shift key")
+        window.rootViewController = nil
+    }
+
     /// The app's warning: the keyboard saved nothing for three days, counted from the app's first
     /// look when it never has; not before, and not on a new install.
     func testKeyboardSavedGoesStaleAfterThreeDays() {
