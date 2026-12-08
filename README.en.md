@@ -121,7 +121,7 @@ Then remove KoEnJa in System Settings → Keyboard → Input Sources (log out an
 
 ### Windows
 
-1. Download `KoEnJa-Setup-0.3.5.exe` from [Releases](https://github.com/studioCIZMO/KoEnJa/releases/latest) and run it.
+1. Download `KoEnJa-Setup-0.3.6.exe` from [Releases](https://github.com/studioCIZMO/KoEnJa/releases/latest) and run it.
 2. 0.3.5 isn't code-signed yet, so SmartScreen shows **Windows protected your PC**. Click **More info** →
    **Run anyway**, then **Yes** at the administrator prompt.
 3. Leave **Open KoEnJa settings** checked on the last page and finish: pick your keyboard, your languages and the
@@ -149,7 +149,7 @@ and use haptics ([Privacy](#privacy)).
 
 ### Android
 
-Get it on [Google Play](https://play.google.com/store/apps/details?id=com.cizmo.koenja) (Android 8.0 or later, free). You can also install `KoEnJa-Android-0.2.9.apk` from the [release](https://github.com/studioCIZMO/KoEnJa/releases/latest).
+Get it on [Google Play](https://play.google.com/store/apps/details?id=com.cizmo.koenja) (Android 8.0 or later, free). You can also install `KoEnJa-Android-0.2.10.apk` from the [release](https://github.com/studioCIZMO/KoEnJa/releases/latest).
 After installing, turn on 한영일 with 키보드 설정 열기 (open keyboard settings) in the app and pick it with 입력 방법 고르기 (choose input method); the app's screens are in Korean only for now.
 The Play version is signed by Google, so to move to it from the APK, uninstall the APK first. The source is in `Android/`.
 

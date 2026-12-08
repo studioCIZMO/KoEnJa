@@ -121,7 +121,7 @@ killall TextInputMenuAgent 2>/dev/null
 
 ### Windows
 
-1. [Releases](https://github.com/studioCIZMO/KoEnJa/releases/latest)에서 `KoEnJa-Setup-0.3.5.exe`를 받아 실행하세요.
+1. [Releases](https://github.com/studioCIZMO/KoEnJa/releases/latest)에서 `KoEnJa-Setup-0.3.6.exe`를 받아 실행하세요.
 2. 0.3.5는 아직 코드 서명이 없어 SmartScreen의 **Windows의 PC 보호** 화면이 나옵니다.
    **추가 정보** → **실행**을 누르고, 이어지는 관리자 권한 확인에서 **예**를 누르세요.
 3. 마지막 화면에서 **KoEnJa 설정 열기**를 체크한 채 마치면 키보드 종류, 쓰는 언어, 전환 키를 고를 수 있습니다.
@@ -147,7 +147,7 @@ killall TextInputMenuAgent 2>/dev/null
 
 ### Android
 
-[Google Play](https://play.google.com/store/apps/details?id=com.cizmo.koenja)에서 받을 수 있습니다(Android 8.0 이상, 무료). [릴리스](https://github.com/studioCIZMO/KoEnJa/releases/latest)의 `KoEnJa-Android-0.2.9.apk`로 설치할 수도 있습니다.
+[Google Play](https://play.google.com/store/apps/details?id=com.cizmo.koenja)에서 받을 수 있습니다(Android 8.0 이상, 무료). [릴리스](https://github.com/studioCIZMO/KoEnJa/releases/latest)의 `KoEnJa-Android-0.2.10.apk`로 설치할 수도 있습니다.
 설치한 뒤 앱에서 「키보드 설정 열기」로 한영일을 켜고, 「입력 방법 고르기」로 고르세요.
 Play 버전은 Google이 서명하므로, APK판에서 Play 버전으로 옮기려면 APK판을 지우고 Play에서 설치해 주세요. 소스는 `Android/`에 있습니다.
 
