@@ -52,8 +52,8 @@ ko-en-ja	Hi 	Hi
 ko-en-ja	dhsmf meetingdptj designdmf reviewgoTek 	오늘 meeting에서 design을 review했다 
 ko-en-ja	sksms Swiftfh appdmf aksemsek 	나는 Swift로 app을 만든다 
 ko-en-ja	toukyouniikimasu⏎	とうきょうにいきます
-ko-en-ja	kinou email wo okutta⏎	きのう email を おくった
-ko-en-ja	kinouemailwookutta⏎	きのうemailをおくった
+ko-en-ja	kinou email wo okutta⏎	きのう email wo おくった
+ko-en-ja	kinouemailwookutta⏎	きのうえまいlをおくった
 ko-en-ja	hello⌫⌫ 	hel 
 ko-en-ja	go ※	해 
 ko-en-ja	gksrmf ※	gksrmf 
@@ -617,7 +617,7 @@ ko-en-ja	homage 	homage
 ko-en-ja	invertebrates 	invertebrates 
 ko-en-ja	suckling 	suckling 
 ko-en-ja	garaged 	garaged 
-ko-en-ja	fajita's 	ふぁじた's 
+ko-en-ja	fajita's 	fajita's 
 ko-en-ja	reweigh 	reweigh 
 ko-en-ja	susanna 	susanna 
 ko-en-ja	unrehearsed 	unrehearsed 
@@ -899,7 +899,7 @@ ko-en-ja	hellodnjfem 	hello월드
 ko-en-ja	designvhsxm 	design폰트 
 ko-en-ja	dlfurrireki⏎	이력りれき
 ko-en-ja	dhsmfdmsgoogledptj 	오늘은google에서 
-ko-en-ja	rirekifmf 	갹다ㅑ를 
+ko-en-ja	rirekifmf 	rireki를 
 ko-en-ja	kyouhaehtlfkrdms 	きょうは도시락은 
 ko-en-ja	kyouhagoogledekensaku⏎	きょうはgoogleでけんさく
 ko-en-ja	The cat sat. 	The cat sat. 
@@ -910,7 +910,7 @@ ko-en-ja	nihon.⏎	にほん。
 ko-en-ja	baz) 	baz) 
 ko-en-ja	tabemasu、 	たべます、 
 ko-en-ja	kyouha、ashitaha。⏎	きょうは、あしたは。⏎
-ko-en-ja	sore?⏎	sore?⏎
+ko-en-ja	sore?⏎	それ？
 ko-en-ja	nanda!⏎	なんだ！
 ko-en-ja	kyouha⏎	きょうは
 ko-en-ja	3ji⏎	3じ
@@ -921,9 +921,9 @@ ko-en-ja	[※⏎	[
 ko-en-ja	toukyou(⏎	とうきょう（
 ko-en-ja	english)⏎	english）
 ko-en-ja	qud 	병 
-ko-en-ja	gs 	ㅎㄴ 
-ko-en-ja	gst 	ㅎㄴㅅ 
-ko-en-ja	Th 	쏘 
+ko-en-ja	gs 	gs 
+ko-en-ja	gst 	gst 
+ko-en-ja	Th 	Th 
 ko-en-ja	The 	The 
 ko-en-ja	dho? 	왜? 
 ko-en-ja	hello. 	hello. 
@@ -1028,7 +1028,7 @@ ko-ja-en	dhsmf meetingdptj designdmf reviewgoTek 	오늘 meeting에서 design을
 ko-ja-en	sksms Swiftfh appdmf aksemsek 	나는 Swift로 app을 만든다 
 ko-ja-en	toukyouniikimasu⏎	とうきょうにいきます
 ko-ja-en	kinou email wo okutta⏎	きのう email wo おくった
-ko-ja-en	kinouemailwookutta⏎	きのうemailをおくった
+ko-ja-en	kinouemailwookutta⏎	きのうえまいlをおくった
 ko-ja-en	hello⌫⌫ 	hel 
 ko-ja-en	go ※	해 
 ko-ja-en	gksrmf ※	gksrmf 
@@ -1874,7 +1874,7 @@ ko-ja-en	hellodnjfem 	hello월드
 ko-ja-en	designvhsxm 	design폰트 
 ko-ja-en	dlfurrireki⏎	이력りれき
 ko-ja-en	dhsmfdmsgoogledptj 	오늘은google에서 
-ko-ja-en	rirekifmf 	갹다ㅑ를 
+ko-ja-en	rirekifmf 	りれき를 
 ko-ja-en	kyouhaehtlfkrdms 	きょうは도시락은 
 ko-ja-en	kyouhagoogledekensaku⏎	きょうはgoogleでけんさく
 ko-ja-en	The cat sat. 	The cat sat. 
@@ -1885,7 +1885,7 @@ ko-ja-en	nihon.⏎	にほん。
 ko-ja-en	baz) 	baz) 
 ko-ja-en	tabemasu、 	たべます、 
 ko-ja-en	kyouha、ashitaha。⏎	きょうは、あしたは。⏎
-ko-ja-en	sore?⏎	sore?⏎
+ko-ja-en	sore?⏎	それ？
 ko-ja-en	nanda!⏎	なんだ！
 ko-ja-en	kyouha⏎	きょうは
 ko-ja-en	3ji⏎	3じ
@@ -1896,9 +1896,9 @@ ko-ja-en	[※⏎	[
 ko-ja-en	toukyou(⏎	とうきょう（
 ko-ja-en	english)⏎	english）
 ko-ja-en	qud 	병 
-ko-ja-en	gs 	ㅎㄴ 
-ko-ja-en	gst 	ㅎㄴㅅ 
-ko-ja-en	Th 	쏘 
+ko-ja-en	gs 	gs 
+ko-ja-en	gst 	gst 
+ko-ja-en	Th 	Th 
 ko-ja-en	The 	The 
 ko-ja-en	dho? 	왜? 
 ko-ja-en	hello. 	hello. 

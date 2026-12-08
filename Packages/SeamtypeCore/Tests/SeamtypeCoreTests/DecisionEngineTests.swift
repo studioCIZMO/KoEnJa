@@ -145,12 +145,27 @@ let sharedEngine = HeuristicEngine()
         #expect(d.language == .korean && d.output == "촉매", "\(d.output) \(d.explanation)")
     }
 
-    @Test(arguments: ["work", "ahem", "claus"])
+    /// Everyday English words spelling a Korean vocabulary word stay English even after Korean.
+    @Test(arguments: ["work"])
     func englishWordsSpellingVocabularyStayEnglish(word: String) {
-        for previous in [nil, Language.korean] {
+        for previous in [nil, Language.korean, .english] {
             let d = sharedEngine.decide(word, context: DecisionContext(previousLanguage: previous))
             #expect(d.language == .english, "\(word) after \(String(describing: previous)) → \(d.output) \(d.explanation)")
         }
+    }
+
+    /// Rare English words (SCOWL 40-50, or unlisted guessed inflections) colliding with a common
+    /// Korean vocabulary word follow context: English standalone and after English, Korean after
+    /// Korean.
+    @Test(arguments: [("ahem", "모드"), ("claus", "치면"), ("flan", "리무"), ("dirks", "야간"), ("thans", "소문")])
+    func rareEnglishWordsSpellingVocabularyFollowContext(keys: String, korean: String) {
+        for previous in [nil, Language.english] {
+            let d = sharedEngine.decide(keys, context: DecisionContext(previousLanguage: previous))
+            #expect(d.language == .english, "\(keys) after \(String(describing: previous)) → \(d.output) \(d.explanation)")
+        }
+        let afterKorean = sharedEngine.decide(keys, context: DecisionContext(previousLanguage: .korean))
+        #expect(afterKorean.language == .korean && afterKorean.output == korean,
+                "\(keys) after korean → \(afterKorean.output) \(afterKorean.explanation)")
     }
 
     /// A capital after the first letter that the capital rule let through is a Korean shift key
@@ -185,7 +200,7 @@ let sharedEngine = HeuristicEngine()
     /// ranks above its rarest level: thru (50, 35 as a `commonWords` slang word) + s and ahem
     /// (50) + s are no words, and their keys are 소견 and 모든. travelling and maths, from
     /// commoner stems the list lacks the form of, still are.
-    @Test(arguments: [("thrus", "소견"), ("ahems", "모든")])
+    @Test(arguments: [("thrus", "소견"), ("ahems", "모든"), ("themd", "소등"), ("shaks", "노만")])
     func noGuessedInflectionOfARareStem(keys: String, expected: String) {
         #expect(!EnglishModel.shared.isKnownWord(keys))
         let d = sharedEngine.decide(keys, context: DecisionContext())
@@ -233,5 +248,39 @@ let sharedEngine = HeuristicEngine()
         // "dkss" = 안 + next ㄴ while typing 안녕
         let partial = sharedEngine.decide("dkss", context: DecisionContext(partial: true))
         #expect(partial.language == .korean, "\(partial.explanation)")
+    }
+
+    @Test(arguments: ["zig", "aya", "dr", "qt", "rs", "br"])
+    func unattestedSyllablesAndNonChatPairsStayEnglish(keys: String) {
+        let d = sharedEngine.decide(keys, context: DecisionContext())
+        #expect(d.language == .english, "\(keys) → \(d.output) \(d.explanation)")
+    }
+
+    @Test(arguments: [("zz", "ㅋㅋ"), ("gg", "ㅎㅎ"), ("nn", "ㅜㅜ"), ("rt", "ㄱㅅ"), ("wt", "ㅈㅅ"),
+                      ("eh", "도"), ("Eh", "또"), ("Eks", "딴"), ("xoq", "탭"), ("rkqt", "값")])
+    func chatJamoAndMonosyllabicKoreanWords(keys: String, expected: String) {
+        let d = sharedEngine.decide(keys, context: DecisionContext())
+        #expect(d.language == .korean && d.output == expected, "\(keys) → \(d.output) \(d.explanation)")
+    }
+
+    @Test func possessivePrefersStemLevelAndApostropheSpellingIsSkipped() {
+        let clean = EnglishModel(levels: ["burble": 40, "it's": 10], spelling: ["hello", "world"])
+        let withApostrophe = EnglishModel(levels: ["burble": 40, "burble's": 55, "it's": 10], spelling: ["hello", "world", "y'all"])
+        #expect(withApostrophe.level("burble's") == 40)
+        #expect(withApostrophe.level("it's") == 10)
+        #expect(withApostrophe.averageLogProbability("ya") == clean.averageLogProbability("ya"))
+    }
+
+    @Test(arguments: [("dud", "영"), ("tor", "색")])
+    func monosyllabicNounCollisionsFollowKoreanContext(keys: String, expected: String) {
+        #expect(sharedEngine.decide(keys, context: DecisionContext()).language == .english)
+        let afterKo = sharedEngine.decide(keys, context: DecisionContext(previousLanguage: .korean))
+        #expect(afterKo.language == .korean && afterKo.output == expected, "\(afterKo.output) \(afterKo.explanation)")
+    }
+
+    @Test(arguments: ["keychain's", "Araso's", "don't"])
+    func englishPossessivesAndContractionsStayEnglish(keys: String) {
+        let d = trilingual.decide(keys, context: DecisionContext(previousLanguage: .english))
+        #expect(d.language == .english, "\(keys) → \(d.output) \(d.explanation)")
     }
 }

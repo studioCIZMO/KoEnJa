@@ -19,7 +19,7 @@ import Testing
         #expect(model.level("cat") == 10)
         #expect(model.level("dont") == 20)
         #expect(model.level("zzyzx") == EnglishModel.extraLevel)
-        #expect(model.level("cats") == 10)
+        #expect(model.level("cats") == EnglishModel.knownLevel) // 0.6.5: a guessed inflection stays known at the rare floor
     }
 
     @Test func englishListAsUpstreamRead() throws {
