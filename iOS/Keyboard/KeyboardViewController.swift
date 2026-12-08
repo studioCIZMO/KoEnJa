@@ -24,6 +24,9 @@ final class KeyboardViewController: UIInputViewController {
     private var numbers = false
     /// Within 123 mode, the second symbol page (#+=) is showing.
     private var secondSymbols = false
+    /// The word fix the keyboard just made (autocorrect, personal fix, or a text replacement): a ⌫
+    /// as the very next key undoes it, logged VETO so the field data shows which fixes were unwanted.
+    private var pendingCorrection: (word: String, fix: String)?
     private weak var numbersKey: UIButton?
     /// The shift key, which becomes the #+=/123 page switch while in 123 mode.
     private weak var shiftKey: UIButton?
@@ -566,6 +569,9 @@ final class KeyboardViewController: UIInputViewController {
     // MARK: - Keys
 
     func tap(_ title: String, touch: CGPoint? = nil) {
+        // A new tap: the last fix is no longer "just made" (a delete catches it below before this).
+        let correctionBefore = pendingCorrection
+        pendingCorrection = nil
         let key: InputSession.Key
         switch title {
         case "⇧":
@@ -580,7 +586,9 @@ final class KeyboardViewController: UIInputViewController {
             numbersKey?.configuration?.attributedTitle = Self.functionTitle(numbers ? "ABC" : "123")
             updateSymbolKeys()
             return
-        case "⌫": key = .delete
+        case "⌫":
+            if let c = correctionBefore, !sensitive { SlipLog.write("VETO \(c.word) → \(c.fix)") }
+            key = .delete
         case "한あA": key = .cycle // always a switch key, unlike Esc (AppPolicy.standardSwitchKeys)
         case "space":
             autocorrect()
@@ -604,7 +612,8 @@ final class KeyboardViewController: UIInputViewController {
             let letter = Character(title).isLetter ? corrected(Character(title)) : Character(title)
             let c = Character(shifted ? letter.uppercased() : String(letter))
             key = c.isLetter ? .letter(c) : .printable(c)
-            if shifted { tap("⇧") } // one-shot shift
+            // one-shot shift, inline so it doesn't clear a correction this same tap just made (VETO)
+            if shifted { shifted = false; letterKeys.forEach { label($0.button, $0.letter) } }
         }
         let before = session.keys
         send(key, touch: touch)
@@ -732,7 +741,7 @@ final class KeyboardViewController: UIInputViewController {
         if let entry, entry.documentText != entry.userInput {
             TraceLog.write("REPLACE \(word) → \(entry.documentText)")
             if !sensitive { SlipLog.write("PICK \(word) → \(entry.documentText)") }
-            replaceWord(with: entry.documentText)
+            if replaceWord(with: entry.documentText) { pendingCorrection = (word, entry.documentText) }
             return
         }
         guard entry == nil else { return }
@@ -744,7 +753,7 @@ final class KeyboardViewController: UIInputViewController {
         if let fix = personalFix() ?? current?.autocorrect ?? (leftover ? Suggestions.english(word: session.keys, model: heuristic.english).autocorrect : nil) {
             TraceLog.write("AUTOCORRECT \(word) → \(fix)")
             if !sensitive { SlipLog.write("FIX \(word) → \(fix)") }
-            replaceWord(with: fix)
+            if replaceWord(with: fix) { pendingCorrection = (word, fix) }
         }
     }
 
@@ -1020,13 +1029,15 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     /// Finish the session, replacing only the differing end of the displayed word.
-    private func replaceWord(with text: String) {
+    @discardableResult
+    private func replaceWord(with text: String) -> Bool {
         guard !client.marked.isEmpty,
-              textDocumentProxy.documentContextBeforeInput?.hasSuffix(client.marked) == true else { return }
+              textDocumentProxy.documentContextBeforeInput?.hasSuffix(client.marked) == true else { return false }
         forgetTouches()
         session.commit(client: nil) // finish without replacing the displayed word with a new decision
         session.commit(client: nil) // and close the 한あA window on the word as typed
         client.insertText(text, replacing: nil)
+        return true
     }
 
     private func addCandidate(_ text: String, selected: Bool, action: @escaping () -> Void) {

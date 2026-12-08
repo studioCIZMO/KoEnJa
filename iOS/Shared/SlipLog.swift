@@ -2,7 +2,8 @@ import Foundation
 
 /// What the keyboard corrected, one line per event, in the App Group (slips.log), in every build:
 /// which keys were taken back and retyped as which (SLIP k→l dx dy toward learned), what the
-/// bar replaced (PICK, FIX), what the touch model moved (NEAR, EDGE, LEARN). The app shows it
+/// bar replaced (PICK, FIX) and whether a fix was undone right after (VETO), what the touch model
+/// moved (NEAR, EDGE, LEARN). The app shows it
 /// under 오타 기록 with a share button, so a tester can send it without a debug build. No
 /// keystrokes as such: only the words a correction touched, never in a password field.
 /// Capped: past 256 KB the oldest half goes.

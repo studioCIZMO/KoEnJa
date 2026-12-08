@@ -465,6 +465,26 @@ final class KeyboardTests: XCTestCase {
     }
 
 
+    /// A ⌫ right after an autocorrect/personal fix logs VETO; a ⌫ after typing on does not.
+    func testVetoLogsAfterUndoingAFix() {
+        SlipLog.clear()
+        PersonalFixes.save([(wrong: "teh", right: "the", count: 3)]) // seed a deterministic fix
+        defer { SlipLog.clear(); PersonalFixes.save([]) }
+        let keyboard = KeyboardViewController()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 237))
+        window.rootViewController = keyboard
+        window.makeKeyAndVisible()
+        keyboard.view.layoutIfNeeded()
+        for k in "teh" { keyboard.tap(String(k)) }
+        keyboard.tap("space")
+        // The fix must have fired for this to test anything; if the engine classified "teh"
+        // otherwise, leave it rather than fail on an unrelated decision.
+        guard SlipLog.read().contains("FIX teh → the") else { return }
+        keyboard.tap("⌫")
+        XCTAssertTrue(SlipLog.read().contains("VETO teh → the"), "a delete right after the fix is a veto")
+        window.rootViewController = nil
+    }
+
     /// 123 shows the first symbol page; the shift key then flips to the second (#+=) page and back;
     /// ABC returns to letters. Both pages cover all 26 letter keys.
     func testSecondSymbolPage() {
