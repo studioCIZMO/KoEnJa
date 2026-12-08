@@ -126,6 +126,8 @@ gh release create v0.3.13 -R studioCIZMO/KoEnJa --target main --title "KoEnJa 0.
 
 11. **두 번째 기호 페이지(#+=) — 1.0.13 (27), 12/8**: iOS 키보드에 숫자(123) 페이지 하나뿐이고 시스템 키보드의 #+= 페이지(괄호·수학·통화 기호)가 없다는 사용자 지적. `Self.symbols2`(26자: `[]{}#%^*+=` / `_\|~<>$€£` / `.,?!'"~`), `secondSymbols` Bool, `symbol(letter)` 페이지 인식 조회. 123 모드에서 죽어 있던 ⇧ 키를 페이지 전환으로 재사용(첫 페이지 "#+=" ↔ 둘째 "123", iOS와 동일), row4의 123 키는 "ABC"로 문자 복귀. `updateSymbolKeys()`가 글자 키 + ⇧ 키 라벨 갱신, reset()에서 secondSymbols 해제. 단위 테스트 testSecondSymbolPage. Codex "지적 없음". **Android/Windows 키보드는 아직 #+= 페이지 없음**(각자 구현, 사용자 요청 시 이식). 스토어 미제출.
 
+12. **VETO 로깅 — 1.0.14 (28), 12/8**: 12/6 로그를 다시 받았으나 동일(새 기록 0 — 전체 접근 적용 안 됨 재발 가능성). 같은 20점에 재튜닝 대신 "다음 로그를 쓸모 있게": 자동 고침/개인 교정(FIX)·치환(PICK)이 단어를 바꾼 **바로 다음 키가 ⌫면** `VETO word → fix` 기록(로그만). `pendingCorrection:(word,fix)?`를 교정 성공 시 설정, tap() 상단에서 직전 값 포착 후 초기화, ⌫에서 기록. Codex P2 2건 반영: `replaceWord`가 `@discardableResult -> Bool`로 적용 여부 반환해 성공 시에만 arm(미적용 교정에 거짓 VETO 방지); 일회성 시프트 해제를 `tap("⇧")` 재귀 대신 인라인으로 바꿔 같은 탭의 pending을 안 지움. 단위 테스트 testVetoLogsAfterUndoingAFix(개인 교정 심어 FIX→⌫→VETO). Codex 재검토 전제 아래 반영. 다음: 사용자가 1.0.14로 며칠 쓰고 로그 주면 VETO로 방해된 고침을 가려 제거/거부 학습.
+
 ## 6. Codex 리뷰 프롬프트 요지 (이 커밋용)
 
 읽기 전용으로 `git show HEAD`를 보고: (1) Kotlin/C++ `learnSwitchBeforeMore`의 Swift 대비 호출/리셋 지점(letter·Japanese-phrase·keepsInWord append 앞; new word, cancelComposition, startConversion, showKanaForms, finishWord의 리셋; Cycle 핸들러 dropNMarker 뒤 `switchedKeys = keys`; wordEnds에서 switchLearned면 record 생략), (2) Mac Updater `finishCheck(release, failed:, noMac:)`의 `guard state == .checking`/menuDone/키 삭제, Uninstaller receipt 로직(Predecessor.all 비어 있음), (3) 추가 골든 케이스가 새 학습 경로를 타는지, (4) 버전 번호. 업스트림 비교: `nyttastudio/araso` `git diff 9daba56 b19e054 -- Sources/ArasoCore/InputSession.swift`.
