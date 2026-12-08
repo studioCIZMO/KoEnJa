@@ -426,7 +426,7 @@ void InputSession::commit(TextClient* client) {
         if (converter) converter->learn(conversion->current(), conversion->kana);
         conversion.reset();
         keys = u"";
-        setPreviousLanguage(Language::JAPANESE);
+        pushSentenceLanguage(Language::JAPANESE);
         return;
     }
     if (keys.empty()) return;
@@ -672,13 +672,25 @@ bool InputSession::belongsToJapanesePhrase(char16_t ch) {
     // A letter still waiting for its vowel says the word may not be Japanese after all
     // (baz) is baz), not ばz）); a final n is ん (nihon. is にほん。).
     if (previewLanguage == Language::JAPANESE) {
-        return ch == u'-' || ch == u'\'' || pendingIsEmptyOrN();
+        auto kana = RomajiComposer::compose(keys, true);
+        return ch == u'-' || ch == u'\'' || pendingIsEmptyOrN() || zMarkJoins(ch, kana);
     }
     // An English word before the mark keeps it English (to-do, co-op); ra-men isn't one.
     if (!(!forced && (ch == u'-' || ch == u'\'') && previewLanguage == Language::ENGLISH &&
           !EnglishModel::shared().isKnownWord(keys) && RomajiComposer::compose(keys, true).strayLetters == 0)) return false;
     DecisionContext context{previousLanguage, true, std::nullopt, earlierLanguage()};
     return engine->decide(keys + ch, context).language == Language::JAPANESE;
+}
+
+/** A pending z joins a mark only after a finished Japanese word of at least two morae. */
+bool InputSession::zMarkJoins(char16_t ch, const RomajiComposer::Result& kana) {
+    if (!RomajiComposer::zSymbols || lowercase(kana.pending) != u"z" ||
+        !RomajiComposer::compose(keys + ch, true).isClean()) return false;
+    auto front = dropLast(keys, 1);
+    auto composed = RomajiComposer::compose(front);
+    if (composed.strayLetters != 0 || composed.morae() < 2) return false;
+    DecisionContext context{previousLanguage, false, std::nullopt, earlierLanguage()};
+    return engine->decide(front, context).language == Language::JAPANESE;
 }
 
 /** The Korean or Japanese reading of the keys that is a text replacement shortcut (주소, ㅈㅅ,
@@ -925,7 +937,6 @@ void InputSession::startConversion(TextClient& client) {
     pinned.reset();
     syllableStart.reset();
     enginePreview.reset();
-    setPreviousLanguage(Language::JAPANESE);
     if (prefixRange) {
         client.setMarkedText(conversion->display(), *prefixRange); // the number, then the phrase
     } else {
@@ -935,12 +946,13 @@ void InputSession::startConversion(TextClient& client) {
 
 /** Shows the reading as katakana (or hiragana) as the selected "candidate": Return
  *  commits it, Space flips to the other form, typing on commits it and continues. */
-void InputSession::showKanaForms(bool katakanaFirst, std::optional<std::u16string> kana, std::optional<std::u16string> romaji, TextClient& client) {
+void InputSession::showKanaForms(bool katakanaFirst, std::optional<std::u16string> kana, std::optional<std::u16string> romaji,
+                               TextClient& client, bool committedClause) {
     auto reading = kana ? *kana : japaneseReading(false);
     std::vector<ConversionCandidate> forms = {{RomajiComposer::katakana(reading), int(reading.size())},
                                               {reading, int(reading.size())}};
     if (!katakanaFirst) std::reverse(forms.begin(), forms.end());
-    conversion = Conversion{reading, romaji ? *romaji : keys, forms, 0};
+    conversion = Conversion{reading, romaji ? *romaji : keys, forms, 0, false, u"", committedClause};
     keys = u"";
     forced.reset();
     forcedByUser = false;
@@ -949,7 +961,6 @@ void InputSession::showKanaForms(bool katakanaFirst, std::optional<std::u16strin
     pinned.reset();
     syllableStart.reset();
     enginePreview.reset();
-    setPreviousLanguage(Language::JAPANESE);
     client.setMarkedText(conversion->display());
 }
 
@@ -969,7 +980,8 @@ std::optional<InputSession::Conversion> InputSession::resizeFirstClause(const Co
     std::vector<ConversionCandidate> candidates;
     for (auto& c : conversionCandidates(clause)) if (c.kanaCount == int(clause.size())) candidates.push_back(c);
     if (candidates.empty()) return std::nullopt;
-    return Conversion{conversion.kana, conversion.keys, candidates, 0, conversion.userForced, conversion.numberPrefix};
+    return Conversion{conversion.kana, conversion.keys, candidates, 0, conversion.userForced, conversion.numberPrefix,
+                      conversion.committedClause};
 }
 
 bool InputSession::handleConverting(Key key, TextClient& client) {
@@ -1011,7 +1023,7 @@ bool InputSession::handleConverting(Key key, TextClient& client) {
     }
     if (key.kind == Kind::Katakana || key.kind == Kind::Hiragana) {
         conversion.reset();
-        showKanaForms(key.kind == Kind::Katakana, current.kana, current.keys, client);
+        showKanaForms(key.kind == Kind::Katakana, current.kana, current.keys, client, current.committedClause);
         return true;
     }
     if (key.kind == Kind::Escape || key.kind == Kind::Cycle || key.kind == Kind::Delete) {
@@ -1026,7 +1038,7 @@ bool InputSession::handleConverting(Key key, TextClient& client) {
             client.insertText(text, std::nullopt);
             noteRun(text);
             noteBrackets(text);
-            setPreviousLanguage(Language::JAPANESE);
+            if (!text.empty() || current.committedClause) pushSentenceLanguage(Language::JAPANESE);
             return true;
         }
         // "Back to kana" means kana, also with live conversion; Delete goes on with it.
@@ -1043,7 +1055,7 @@ bool InputSession::handleConverting(Key key, TextClient& client) {
             auto text = deletes ? dropLast(kana, 1) : kana;
             client.insertText(text, std::nullopt);
             noteRun(text);
-            setPreviousLanguage(Language::JAPANESE);
+            if (!text.empty() || current.committedClause) pushSentenceLanguage(Language::JAPANESE);
             return true;
         }
         keys = current.keys;
@@ -1088,15 +1100,19 @@ void InputSession::commitCandidate(TextClient& client) {
     noteBrackets(candidate.text);
     auto rest = drop(current.kana, candidate.kanaCount);
     conversion.reset();
-    if (rest.empty()) return;
+    if (rest.empty()) {
+        pushSentenceLanguage(Language::JAPANESE);
+        return;
+    }
     auto restKeys = keysAfter(current.keys, std::max(0, candidate.kanaCount - int(current.numberPrefix.size())));
     auto candidates = conversionCandidates(rest);
     if (candidates.empty()) {
         client.insertText(rest, std::nullopt);
         noteRun(rest);
+        pushSentenceLanguage(Language::JAPANESE);
     } else {
         // The rest is the engine's Japanese, not something the user corrected.
-        conversion = Conversion{rest, restKeys, candidates, 0};
+        conversion = Conversion{rest, restKeys, candidates, 0, false, u"", true};
         client.setMarkedText(conversion->display());
     }
 }

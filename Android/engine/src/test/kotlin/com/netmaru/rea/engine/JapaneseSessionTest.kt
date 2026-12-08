@@ -49,6 +49,104 @@ class JapaneseSessionTest {
 
     private fun clear() { field.text = ""; field.marked = TextRange(TextRange.NOT_FOUND, 0) }
 
+    /** Observe the context delivered to the decider, independently of model scoring. */
+    private class ContextEngine : DecisionEngine {
+        var last = DecisionContext()
+        override fun decide(keys: String, context: DecisionContext): Decision {
+            last = context
+            val language = if (keys.startsWith("h") || keys.startsWith("p")) Language.ENGLISH else Language.JAPANESE
+            return Decision(language, 1.0, render(keys, language), "context test")
+        }
+    }
+
+    private class ClauseConverter(val emptyRest: Boolean = false) : JapaneseConverter {
+        override fun candidates(kana: String): List<ConversionCandidate> = when {
+            kana == "あい" || kana == "あいお" -> listOf(ConversionCandidate("亜", 1))
+            emptyRest && kana == "い" -> emptyList()
+            else -> listOf(ConversionCandidate(kana, kana.length))
+        }
+        override fun learn(candidate: ConversionCandidate, kana: String) {}
+        override fun save() {}
+    }
+
+    @Test
+    fun conversionCommitsRecordExactlyOneSentenceLanguage() {
+        val modes = listOf("enter", "digit", "commit", "typing", "delete", "kana", "clauses",
+                           "clauseDelete", "clauseKanaDelete", "clauseResizeDelete", "emptyRest")
+        for (mode in modes) for (count in 1..2) {
+            clear()
+            val observer = ContextEngine()
+            val s = InputSession(DictionaryEngine(observer), ClauseConverter(mode == "emptyRest"), japaneseEnabled = true)
+            repeat(count) {
+                type(if (mode == "clauseResizeDelete") "aio " else if (mode.startsWith("clause") || mode == "emptyRest") "ai " else "desu ", s)
+                assertNotNull(s.conversion, mode)
+                when (mode) {
+                    "enter" -> s.handle(InputSession.Key.Enter, field)
+                    "digit" -> s.handle(InputSession.Key.Printable('1'), field)
+                    "commit" -> s.commit(field)
+                    "typing" -> { type("p", s); s.handle(InputSession.Key.Delete, field) }
+                    "delete" -> s.handle(InputSession.Key.Delete, field)
+                    "kana" -> { s.handle(InputSession.Key.Katakana, field); s.handle(InputSession.Key.Enter, field) }
+                    else -> {
+                        s.handle(InputSession.Key.Enter, field)
+                        if (mode != "emptyRest") {
+                            assertTrue(s.conversion!!.committedClause, mode)
+                            if (mode == "clauseKanaDelete") s.handle(InputSession.Key.Katakana, field)
+                            if (mode == "clauseResizeDelete") s.handle(InputSession.Key.Left, field)
+                            assertTrue(s.conversion!!.committedClause, mode)
+                            s.handle(if (mode == "clauses") InputSession.Key.Enter else InputSession.Key.Delete, field)
+                        }
+                    }
+                }
+                assertNull(s.conversion, mode)
+            }
+            type("probe", s)
+            assertEquals(Language.JAPANESE, observer.last.previousLanguage, mode)
+            assertNull(observer.last.earlierLanguage, mode)
+            repeat(5) { s.handle(InputSession.Key.Delete, field) }
+            type("hello probe", s)
+            assertEquals(Language.ENGLISH, observer.last.previousLanguage, mode)
+            assertEquals(if (count == 2) Language.JAPANESE else null, observer.last.earlierLanguage, mode)
+        }
+    }
+
+    @Test
+    fun deletingAnUncommittedConversionPreservesSentenceContext() {
+        for (kana in listOf(false, true)) {
+            clear()
+            val observer = ContextEngine()
+            val s = InputSession(DictionaryEngine(observer), ClauseConverter(), japaneseEnabled = true)
+            type("hello ka", s)
+            s.handle(if (kana) InputSession.Key.Katakana else InputSession.Key.Printable(' '), field)
+            s.handle(InputSession.Key.Delete, field) // the only character disappears; nothing committed
+            type("probe", s)
+            assertEquals(Language.ENGLISH, observer.last.previousLanguage)
+            assertNull(observer.last.earlierLanguage)
+        }
+    }
+
+    @Test
+    fun zMarksJoinOnlyFinishedJapaneseWords() {
+        val before = RomajiComposer.zSymbols
+        try {
+            RomajiComposer.zSymbols = true
+            val cases = listOf("desuz." to "です…", "desuz," to "です‥", "kagiz[naiyouz]" to "かぎ『ないよう』",
+                               "biz." to "biz.", "oz." to "oz.", "sorez." to "sorez.", "chez." to "chez.",
+                               "aziz." to "aziz.", "hello aziz." to "hello aziz.")
+            for ((keys, expected) in cases) {
+                clear()
+                type(keys, InputSession(engine, converter, japaneseEnabled = true))
+                assertEquals(expected, field.text, keys)
+            }
+            RomajiComposer.zSymbols = false
+            clear()
+            type("desuz.", InputSession(engine, converter, japaneseEnabled = true))
+            assertFalse(field.text.contains("…"))
+        } finally {
+            RomajiComposer.zSymbols = before
+        }
+    }
+
     /** so switched to Japanese (そ), then me: the pick was learned for so when m came. Space converts,
      *  Esc puts the kana back as the forced word, Enter sends it in: some isn't learned on top. */
     @Test

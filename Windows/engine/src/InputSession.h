@@ -12,6 +12,7 @@
 #include "DecisionEngine.h"
 #include "HangulComposer.h"
 #include "JapaneseConverter.h"
+#include "RomajiComposer.h"
 #include "UserDictionary.h"
 
 namespace rea {
@@ -163,6 +164,8 @@ public:
         /** Digits the app had already typed just before the phrase, taken into the reading
          *  (3ji → 3じ → 3時); not part of [keys]. */
         std::u16string numberPrefix;
+        /** An earlier clause of this phrase was already inserted. */
+        bool committedClause = false;
 
         const ConversionCandidate& current() const { return candidates[selected]; }
         /** What the user sees: the selected candidate, then any reading it doesn't cover. */
@@ -429,7 +432,9 @@ private:
     void deleteLive(std::optional<std::pair<std::u16string, std::u16string>> shown = std::nullopt);
     std::u16string committedJapanese();
     void startConversion(TextClient& client);
-    void showKanaForms(bool katakanaFirst, std::optional<std::u16string> kana, std::optional<std::u16string> romaji, TextClient& client);
+    void showKanaForms(bool katakanaFirst, std::optional<std::u16string> kana, std::optional<std::u16string> romaji, TextClient& client,
+                       bool committedClause = false);
+    bool zMarkJoins(char16_t ch, const RomajiComposer::Result& kana);
     std::optional<Conversion> resizeFirstClause(const Conversion& conversion, int step);
     bool handleConverting(Key key, TextClient& client);
     void commitCandidate(TextClient& client);

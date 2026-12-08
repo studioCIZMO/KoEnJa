@@ -134,6 +134,8 @@ class InputSession(
         /** Digits the app had already typed just before the phrase, taken into the reading
          *  (3ji → 3じ → 3時); not part of [keys]. */
         internal val numberPrefix: String = "",
+        /** An earlier clause of this phrase was already inserted. */
+        internal val committedClause: Boolean = false,
     ) {
         val current get() = candidates[selected]
         /** What the user sees: the selected candidate, then any reading it doesn't cover. */
@@ -517,7 +519,7 @@ class InputSession(
             converter?.learn(conversion.current, conversion.kana)
             this.conversion = null
             keys = ""
-            previousLanguage = Language.JAPANESE
+            pushSentenceLanguage(Language.JAPANESE)
             return
         }
         if (keys.isEmpty()) return
@@ -727,13 +729,25 @@ class InputSession(
         // A letter still waiting for its vowel says the word may not be Japanese after all
         // (baz) is baz), not ばz）); a final n is ん (nihon. is にほん。).
         if (previewLanguage == Language.JAPANESE) {
-            return ch == '-' || ch == '\'' || RomajiComposer.compose(keys, partial = true).pending.lowercase() in listOf("", "n")
+            val kana = RomajiComposer.compose(keys, partial = true)
+            return ch == '-' || ch == '\'' || kana.pending.lowercase() in listOf("", "n") || zMarkJoins(ch, kana)
         }
         // An English word before the mark keeps it English (to-do, co-op); ra-men isn't one.
         if (!(forced == null && (ch == '-' || ch == '\'') && previewLanguage == Language.ENGLISH &&
               !EnglishModel.shared.isKnownWord(keys) && RomajiComposer.compose(keys, partial = true).strayLetters == 0)) return false
         val context = DecisionContext(previousLanguage, partial = true, earlierLanguage = earlierLanguage)
         return engine.decide(keys + ch, context).language == Language.JAPANESE
+    }
+
+    /** A pending z joins a mark only after a finished Japanese word of at least two morae. */
+    private fun zMarkJoins(ch: Char, kana: RomajiComposer.Result): Boolean {
+        if (!RomajiComposer.zSymbols || kana.pending.lowercase() != "z" ||
+            !RomajiComposer.compose(keys + ch, partial = true).isClean) return false
+        val front = keys.dropLast(1)
+        val composed = RomajiComposer.compose(front)
+        if (composed.strayLetters != 0 || composed.morae < 2) return false
+        val context = DecisionContext(previousLanguage, partial = false, earlierLanguage = earlierLanguage)
+        return engine.decide(front, context).language == Language.JAPANESE
     }
 
     /** The user's text replacements (shortcut → phrases; a shortcut may be there more than once).
@@ -940,7 +954,6 @@ class InputSession(
         pinned = null
         syllableStart = null
         enginePreview = null
-        previousLanguage = Language.JAPANESE
         val range = prefixRange
         if (range != null) {
             client.setMarkedText(conversion.display, range) // the number, then the phrase
@@ -951,11 +964,13 @@ class InputSession(
 
     /** Shows the reading as katakana (or hiragana) as the selected "candidate": Return
      *  commits it, Space flips to the other form, typing on commits it and continues. */
-    private fun showKanaForms(katakanaFirst: Boolean, kana: String? = null, romaji: String? = null, client: TextClient) {
+    private fun showKanaForms(katakanaFirst: Boolean, kana: String? = null, romaji: String? = null,
+                              committedClause: Boolean = false, client: TextClient) {
         val reading = kana ?: japaneseReading(partial = false)
         val forms = listOf(ConversionCandidate(RomajiComposer.katakana(reading), reading.length),
                            ConversionCandidate(reading, reading.length))
-        val conversion = Conversion(reading, romaji ?: keys, if (katakanaFirst) forms else forms.reversed(), 0)
+        val conversion = Conversion(reading, romaji ?: keys, if (katakanaFirst) forms else forms.reversed(), 0,
+                                    committedClause = committedClause)
         this.conversion = conversion
         keys = ""
         forced = null
@@ -965,7 +980,6 @@ class InputSession(
         pinned = null
         syllableStart = null
         enginePreview = null
-        previousLanguage = Language.JAPANESE
         client.setMarkedText(conversion.display)
     }
 
@@ -984,7 +998,8 @@ class InputSession(
         val clause = reading.substring(0, length)
         val candidates = conversionCandidates(clause).filter { it.kanaCount == clause.length }
         if (candidates.isEmpty()) return null
-        return Conversion(conversion.kana, conversion.keys, candidates, 0, conversion.userForced, conversion.numberPrefix)
+        return Conversion(conversion.kana, conversion.keys, candidates, 0, conversion.userForced,
+                          conversion.numberPrefix, conversion.committedClause)
     }
 
     private fun handleConverting(key: Key, client: TextClient): Boolean {
@@ -1031,7 +1046,7 @@ class InputSession(
 
             key == Key.Katakana || key == Key.Hiragana -> {
                 this.conversion = null
-                showKanaForms(key == Key.Katakana, conversion.kana, conversion.keys, client)
+                showKanaForms(key == Key.Katakana, conversion.kana, conversion.keys, conversion.committedClause, client)
                 return true
             }
 
@@ -1045,7 +1060,7 @@ class InputSession(
                     client.insertText(text, null)
                     noteRun(text)
                     noteBrackets(text)
-                    previousLanguage = Language.JAPANESE
+                    if (text.isNotEmpty() || conversion.committedClause) pushSentenceLanguage(Language.JAPANESE)
                     return true
                 }
                 // "Back to kana" means kana, also with live conversion; Delete goes on with it.
@@ -1062,7 +1077,7 @@ class InputSession(
                     val text = if (key == Key.Delete) kana.dropLast(1) else kana
                     client.insertText(text, null)
                     noteRun(text)
-                    previousLanguage = Language.JAPANESE
+                    if (text.isNotEmpty() || conversion.committedClause) pushSentenceLanguage(Language.JAPANESE)
                     return true
                 }
                 keys = conversion.keys
@@ -1111,15 +1126,19 @@ class InputSession(
         noteBrackets(candidate.text)
         val rest = conversion.kana.drop(candidate.kanaCount)
         this.conversion = null
-        if (rest.isEmpty()) return
+        if (rest.isEmpty()) {
+            pushSentenceLanguage(Language.JAPANESE)
+            return
+        }
         val restKeys = keys(conversion.keys, maxOf(0, candidate.kanaCount - conversion.numberPrefix.length))
         val candidates = conversionCandidates(rest)
         if (candidates.isEmpty()) {
             client.insertText(rest, null)
             noteRun(rest)
+            pushSentenceLanguage(Language.JAPANESE)
         } else {
             // The rest is the engine's Japanese, not something the user corrected.
-            val next = Conversion(rest, restKeys, candidates, 0)
+            val next = Conversion(rest, restKeys, candidates, 0, committedClause = true)
             this.conversion = next
             client.setMarkedText(next.display)
         }

@@ -95,6 +95,98 @@ struct Test {
 static const Key DELETE{Key::Kind::Delete}, ESCAPE{Key::Kind::Escape}, CYCLE{Key::Kind::Cycle}, ENTER{Key::Kind::Enter},
                  KATAKANA{Key::Kind::Katakana};
 
+/** Observe the decision context independently of model scoring. */
+struct ContextEngine : DecisionEngine {
+    DecisionContext last;
+    Decision decide(const std::u16string& keys, const DecisionContext& context) override {
+        last = context;
+        auto language = startsWith(keys, u"h") || startsWith(keys, u"p") ? Language::ENGLISH : Language::JAPANESE;
+        return {language, 1.0, render(keys, language), u"context test"};
+    }
+};
+
+struct ClauseConverter : JapaneseConverter {
+    bool emptyRest;
+    explicit ClauseConverter(bool emptyRest) : emptyRest(emptyRest) {}
+    std::vector<ConversionCandidate> candidates(const std::u16string& kana) override {
+        if (kana == u"あい" || kana == u"あいお") return {{u"亜", 1}};
+        if (emptyRest && kana == u"い") return {};
+        return {{kana, int(kana.size())}};
+    }
+    void learn(const ConversionCandidate&, const std::u16string&) override {}
+    void save() override {}
+};
+
+static void conversionHistoryTests() {
+    for (std::string mode : {"enter", "digit", "commit", "typing", "delete", "kana", "clauses",
+                             "clauseDelete", "clauseKanaDelete", "clauseResizeDelete", "emptyRest"}) {
+        for (int count : {1, 2}) {
+            Test t(false);
+            auto observer = std::make_shared<ContextEngine>();
+            t.session = std::make_unique<InputSession>(std::make_shared<DictionaryEngine>(observer),
+                std::make_shared<ClauseConverter>(mode == "emptyRest"), true);
+            for (int i = 0; i < count; i++) {
+                t.type(mode == "clauseResizeDelete" ? u"aio " : mode.starts_with("clause") || mode == "emptyRest" ? u"ai " : u"desu ");
+                CHECK(t.session->conversion);
+                if (mode == "enter") t.key(ENTER);
+                else if (mode == "digit") t.key(Key::printable(u'1'));
+                else if (mode == "commit") t.session->commit(&t.field);
+                else if (mode == "typing") { t.type(u"p"); t.key(DELETE); }
+                else if (mode == "delete") t.key(DELETE);
+                else if (mode == "kana") { t.key(KATAKANA); t.key(ENTER); }
+                else {
+                    t.key(ENTER);
+                    if (mode != "emptyRest") {
+                        CHECK(t.session->conversion && t.session->conversion->committedClause);
+                        if (mode == "clauseKanaDelete") t.key(KATAKANA);
+                        if (mode == "clauseResizeDelete") t.key(Key{Key::Kind::Left});
+                        CHECK(t.session->conversion && t.session->conversion->committedClause);
+                        t.key(mode == "clauses" ? ENTER : DELETE);
+                    }
+                }
+                CHECK(!t.session->conversion);
+            }
+            t.type(u"probe");
+            CHECK(observer->last.previousLanguage == Language::JAPANESE);
+            CHECK(!observer->last.earlierLanguage);
+            for (int i = 0; i < 5; i++) t.key(DELETE);
+            t.type(u"hello probe");
+            CHECK(observer->last.previousLanguage == Language::ENGLISH);
+            CHECK(observer->last.earlierLanguage == (count == 2 ? std::optional(Language::JAPANESE) : std::nullopt));
+        }
+    }
+    for (bool kana : {false, true}) {
+        Test t(false);
+        auto observer = std::make_shared<ContextEngine>();
+        t.session = std::make_unique<InputSession>(std::make_shared<DictionaryEngine>(observer),
+            std::make_shared<ClauseConverter>(false), true);
+        t.type(u"hello ka");
+        t.key(kana ? KATAKANA : Key::printable(u' '));
+        t.key(DELETE); // nothing committed: the only character disappears
+        t.type(u"probe");
+        CHECK(observer->last.previousLanguage == Language::ENGLISH);
+        CHECK(!observer->last.earlierLanguage);
+    }
+}
+
+static void zMarkTests() {
+    bool before = RomajiComposer::zSymbols;
+    RomajiComposer::zSymbols = true;
+    for (auto [keys, expected] : std::vector<std::pair<std::u16string, std::u16string>>{
+            {u"desuz.", u"です…"}, {u"desuz,", u"です‥"}, {u"kagiz[naiyouz]", u"かぎ『ないよう』"},
+            {u"biz.", u"biz."}, {u"oz.", u"oz."}, {u"sorez.", u"sorez."}, {u"chez.", u"chez."},
+            {u"aziz.", u"aziz."}, {u"hello aziz.", u"hello aziz."}}) {
+        Test t(false);
+        t.type(keys);
+        CHECK(t.field.value == expected);
+    }
+    RomajiComposer::zSymbols = false;
+    Test t(false);
+    t.type(u"desuz.");
+    CHECK(t.field.value.find(u"…") == std::u16string::npos);
+    RomajiComposer::zSymbols = before;
+}
+
 static std::string readFile(const std::filesystem::path& path) {
     std::ifstream file(path, std::ios::binary);
     std::stringstream buffer;
@@ -108,6 +200,9 @@ int main(int argc, char** argv) {
     // Android/engine/src/test/resources, as golden_test takes it; by default found from this file.
     std::filesystem::path resources = argc == 3 ? std::filesystem::path(argv[2])
         : std::filesystem::path(__FILE__).parent_path() / "../../../Android/engine/src/test/resources";
+
+    conversionHistoryTests();
+    zMarkTests();
 
     { // Without live conversion, Delete commits the conversion less its last character (変換 → 変).
         Test t(false);

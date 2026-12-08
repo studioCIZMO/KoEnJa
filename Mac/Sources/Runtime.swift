@@ -36,6 +36,7 @@ final class Runtime {
         LatinLayout.active = settings.latinLayout
         KoreanLayout.active = settings.koreanLayout
         LatinLayout.activeRomaji = settings.japaneseLayout
+        RomajiComposer.zSymbols = settings.zSymbols
         japaneseLoaded = Self.needsJapanese(settings)
         (engine, heuristic) = Self.makeEngine(japanese: japaneseLoaded)
         Self.tilt(heuristic, toward: settings.priority)
@@ -197,6 +198,7 @@ final class Runtime {
         LatinLayout.active = new.latinLayout
         KoreanLayout.active = new.koreanLayout
         LatinLayout.activeRomaji = new.japaneseLayout
+        RomajiComposer.zSymbols = new.zSymbols
         engine.refreshShared() // KoEnJa: MyTypeless's words are keys in these layouts
         generation += 1
     }
