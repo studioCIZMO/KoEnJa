@@ -5,18 +5,21 @@ import kotlin.math.ln
 import kotlin.math.min
 
 /**
- * Character-trigram language model plus a word list with how common each word is, from
+ * Character 3-gram and 4-gram language model plus a word list with how common each word is, from
  * SCOWL (Data/english_words.txt: word<TAB>level, 10 = most common … 60).
  *
  * [raw]: word → level; [spelling]: the words letter trigrams are trained on (null: the list's).
  */
 class EnglishModel(raw: Map<String, Int>, spelling: Sequence<String>? = null, extraWords: List<String> = emptyList()) {
     // Symbols: 0 = word boundary, 1...26 = a...z
+    private val fourgrams = FloatArray(SYMBOLS * SYMBOLS * SYMBOLS * SYMBOLS)
+    private val fourContexts = FloatArray(SYMBOLS * SYMBOLS * SYMBOLS)
     private val trigrams = FloatArray(SYMBOLS * SYMBOLS * SYMBOLS)
     private val contexts = FloatArray(SYMBOLS * SYMBOLS)
     /** The words (lowercase, letters only) and each one's SCOWL level. */
     private val words: WordList
     private val levels: ByteArray
+    private val apostropheLevels: Map<String, Int>
     /** The levels a guessed inflection may take from its stem: the list's own, not [commonWords]
      *  (null: [levels]). REA: only the words [commonWords] changed (null inside: not listed). */
     private val stemLevels: Map<String, Int?>?
@@ -24,31 +27,56 @@ class EnglishModel(raw: Map<String, Int>, spelling: Sequence<String>? = null, ex
 
     init {
         val n = SYMBOLS
-        fun normalized(raw: Map<String, Int>): HashMap<String, Int> {
+        fun normalized(raw: Map<String, Int>): Pair<HashMap<String, Int>, HashMap<String, Int>> {
             val levels = HashMap<String, Int>(raw.size * 2)
+            val apostrophe = HashMap<String, Int>()
             for ((rawWord, level) in raw) {
-                val word = rawWord.filter { it != '\'' }
-                if (word.isEmpty() || !word.all { it.isAsciiLetter }) continue
-                // Many 1–2 letter list entries aren't words people type ("ra", "ko"); only real ones count.
-                if (word.length > 2 || word in shortWords) levels[word] = min(levels[word] ?: level, level)
+                val lower = rawWord.lowercase()
+                if ('\'' in lower) {
+                    val stripped = lower.filter { it != '\'' }
+                    if (stripped.isEmpty() || !stripped.all { it.isAsciiLetter }) continue
+                    apostrophe[lower] = min(apostrophe[lower] ?: level, level)
+                    val unpunctuatedLevel = if (!lower.endsWith("'s") || lower in contractionPossessives)
+                        level else maxOf(level, KNOWN_LEVEL)
+                    if (stripped.length > 2 || stripped in shortWords)
+                        levels[stripped] = min(levels[stripped] ?: unpunctuatedLevel, unpunctuatedLevel)
+                } else {
+                    if (lower.isEmpty() || !lower.all { it.isAsciiLetter }) continue
+                    if (lower.length > 2 || lower in shortWords) levels[lower] = min(levels[lower] ?: level, level)
+                }
             }
-            return levels
+            return levels to apostrophe
         }
-        val levels = normalized(raw)
-        // REA: upstream normalizes the list with the extra words in and keeps a second copy without.
+        val (levels, apostrophes) = normalized(raw)
+        // Store original stem levels only where extra words override them.
         val listed = HashMap<String, Int?>()
-        for (word in normalized(extraWords.associate { it.lowercase() to EXTRA_LEVEL }).keys) {
+        val (extras, extraApostrophes) = normalized(extraWords.associate {
+            val lower = it.lowercase()
+            lower to if (lower in everydayTechWords) COMMON_LEVEL else EXTRA_LEVEL
+        })
+        for ((word, target) in extras) {
             listed[word] = levels[word]
-            levels[word] = min(levels[word] ?: EXTRA_LEVEL, EXTRA_LEVEL)
+            levels[word] = min(levels[word] ?: target, target)
         }
+        for ((word, target) in extraApostrophes) apostrophes[word] = min(apostrophes[word] ?: target, target)
+        apostropheLevels = apostrophes
         stemLevels = if (extraWords.isEmpty()) null else listed
         for (word in spelling ?: levels.keys.asSequence()) {
             if (word.isEmpty() || !word.all { it.isAsciiLetter }) continue
-            val codes = encode(word)
-            for (i in 2 until codes.size) {
-                trigrams[(codes[i - 2] * n + codes[i - 1]) * n + codes[i]] += 1f
-                contexts[codes[i - 2] * n + codes[i - 1]] += 1f
+            var a = 0
+            var b = 0
+            var c = 0
+            fun step(d: Int) {
+                val bc = b * n + c
+                trigrams[bc * n + d] += 1f
+                contexts[bc] += 1f
+                val abc = a * n * n + bc
+                fourgrams[abc * n + d] += 1f
+                fourContexts[abc] += 1f
+                a = b; b = c; c = d
             }
+            for (ch in word) step(ch.lowercaseChar() - 'a' + 1)
+            step(0)
         }
         words = WordList(levels.keys)
         this.levels = ByteArray(words.size)
@@ -57,49 +85,81 @@ class EnglishModel(raw: Map<String, Int>, spelling: Sequence<String>? = null, ex
 
     private fun levelOf(word: String) = words.indexOf(word).takeIf { it >= 0 }?.let { levels[it].toInt() }
 
-    /** Average natural-log probability per symbol (letters + end marker).
-     *  Real English words land around -1.8…-2.4; keyboard mash around -3.5 or lower. */
+    /** Laplace-smoothed 3-grams retain the short-token scale; lowercase words of 5+ letters
+     *  receive the same bounded 4-gram adjustment as Swift. Logs use Double after Float smoothing. */
     fun averageLogProbability(token: String): Double {
         val n = SYMBOLS
-        val codes = encode(token.lowercase())
-        if (codes.size <= 3) return -10.0
-        var total = 0.0
-        for (i in 2 until codes.size) {
-            val c = trigrams[(codes[i - 2] * n + codes[i - 1]) * n + codes[i]]
-            val t = contexts[codes[i - 2] * n + codes[i - 1]]
-            total += ln((c + smoothing) / (t + smoothing * n.toFloat())).toDouble()
+        var a = 0
+        var b = 0
+        var c = 0
+        var letters = 0
+        var hasUpper = false
+        var total3 = 0.0
+        var total4 = 0.0
+        fun step(d: Int) {
+            val bc = b * n + c
+            val p3 = (trigrams[bc * n + d] + smoothing) / (contexts[bc] + smoothing * n.toFloat())
+            total3 += ln(p3.toDouble())
+            val abc = a * n * n + bc
+            val p4 = (fourgrams[abc * n + d] + smoothing) / (fourContexts[abc] + smoothing * n.toFloat())
+            total4 += ln(p4.toDouble())
+            a = b; b = c; c = d
         }
-        return total / (codes.size - 2)
+        for (ch in token) {
+            if (ch in 'a'..'z') { letters++; step(ch - 'a' + 1) }
+            else if (ch in 'A'..'Z') { hasUpper = true; letters++; step(ch - 'A' + 1) }
+        }
+        if (letters <= 1) return -10.0
+        step(0)
+        val avg3 = total3 / (letters + 1)
+        if (letters < 5 || hasUpper) return avg3
+        val avg4 = total4 / (letters + 1)
+        val delta = (0.35 * (avg4 - avg3)).coerceIn(-0.25, 0.25)
+        return avg3 + delta
     }
 
     /** The word's level, also for regular inflections of a listed word (null: not a word). */
     fun level(token: String): Int? {
-        val w = token.lowercase().filter { it != '\'' }
-        levelOf(w)?.let { return it }
-        var best: Int? = null
-        // SCOWL lists the inflections of its words, so a guessed one counts only for a stem the
-        // list itself ranks above its rarest known level: thru (50, and 35 only as one of
-        // `commonWords`) + s is no word, and thrus is 소견.
-        fun consider(stem: String) {
-            // REA: stemLevels holds only the words `commonWords` changed.
-            val l = if (stemLevels?.containsKey(stem) == true) stemLevels[stem] else levelOf(stem)
-            if (l != null && l < KNOWN_LEVEL) best = min(best ?: l, l)
+        val lower = token.lowercase()
+        if ('\'' in lower) {
+            if (lower.endsWith("'s") && lower !in contractionPossessives) {
+                val stem = lower.dropLast(2)
+                if (stem.length >= 2 && '\'' !in stem) {
+                    val stemLevel = level(stem)
+                    val exactLevel = apostropheLevels[lower]
+                    if (stemLevel != null && exactLevel != null) return min(stemLevel, exactLevel)
+                    if (stemLevel != null) return stemLevel
+                }
+            }
+            apostropheLevels[lower]?.let { return it }
         }
-        // Stems of 3+ letters: ths isn't the+s, ehs isn't eh+s.
-        for (suffix in listOf("s", "es", "ed", "d", "ing", "ly", "er", "ers", "est")) {
+        val w = lower.filter { it != '\'' }
+        levelOf(w)?.let { return it }
+        var matched = false
+        // SCOWL already lists normal inflections: guessed forms use listed stem levels,
+        // and yield at KNOWN_LEVEL rather than inheriting an everyday stem's protection.
+        fun consider(stem: String) {
+            val l = if (stemLevels?.containsKey(stem) == true) stemLevels[stem] else levelOf(stem)
+            if (l != null && l < KNOWN_LEVEL) matched = true
+        }
+        // Only vowel-initial suffixes restore silent e or undo a doubled consonant.
+        for (suffix in listOf("es", "ed", "ing", "er", "ers", "est")) {
             if (w.length <= suffix.length + 2 || !w.endsWith(suffix)) continue
             val stem = w.dropLast(suffix.length)
             consider(stem)
             consider(stem + "e")
-            // running → run, stopped → stop
             if (stem.length >= 2 && stem[stem.length - 2] == stem.last()) consider(stem.dropLast(1))
         }
-        // stories → story, denied → deny, heavier → heavy
+        for (suffix in listOf("s", "ly")) {
+            if (w.length > suffix.length + 2 && w.endsWith(suffix)) consider(w.dropLast(suffix.length))
+        }
         for (suffix in listOf("ies", "ied", "ier", "iest", "iers")) {
             if (w.length > suffix.length + 1 && w.endsWith(suffix)) consider(w.dropLast(suffix.length) + "y")
         }
-        return best
+        return if (matched) KNOWN_LEVEL else null
     }
+
+    fun isListedWord(token: String) = level(token) != null
 
     /** A word people use (SCOWL level ≤ 50, or one of [commonWords]). */
     fun isKnownWord(token: String) = level(token)?.let { it <= KNOWN_LEVEL } ?: false
@@ -148,13 +208,12 @@ class EnglishModel(raw: Map<String, Int>, spelling: Sequence<String>? = null, ex
                 ?: EnglishModel(levels, extraWords = extraWords)
         }
 
-        /** [^, ^, letters..., $] with ^ and $ both encoded as 0. */
-        private fun encode(word: String): IntArray {
-            val codes = IntArray(word.length + 3)
-            var count = 2
-            for (ch in word) if (ch in 'a'..'z') codes[count++] = ch - 'a' + 1
-            return codes.copyOf(count + 1)
-        }
+        private val contractionPossessives = setOf(
+            "it's", "let's", "that's", "what's", "who's", "where's", "there's", "here's", "how's", "he's", "she's", "one's",
+        )
+        val everydayTechWords = words("""
+            api apis app apps cli css git github html http https json npm pdf pkg sql ssh url urls usb wifi www xml yaml zsh
+        """).toHashSet()
 
         val shortWords: Set<String> = words("""
             a i ad ah am an as at aw ax be by do eh go ha he hi hm if in is it lo ma me mo my no of oh ok on or ow ox pa
@@ -169,10 +228,13 @@ class EnglishModel(raw: Map<String, Int>, spelling: Sequence<String>? = null, ex
             login logout signup username password online offline website blog vlog youtube google slack notion figma
             debug deploy refactor config backend frontend database cache server client async await todo todos ai llm gpt
             claude chatgpt laptop smartphone selfie emoji internet podcast startup dev devs devops ui ux
+            cli sdk cpu gpu ram ssd pdf pkg csv sql jwt oauth cors grpc wasm zig bun deno vite linux ubuntu nginx redis
+            postgres mysql sqlite aws gcp azure vercel supabase sudo ssh zsh gps aka nasa gdp araso mojo keychain
             wanna gonna gotta kinda sorta outta lemme gimme dunno yeah yup nah ain cuz tho thru hiya kiddo sayin
             goin doin nothin somethin y'all ya yo hey oi aye
             wouldn couldn shouldn didn doesn isn wasn weren hasn haven hadn needn mustn aren mightn
-            makeup brooklyn shakespeare einstein techno pesto americano cosmo promo garde kanji kana romaji ramen
+            makeup brooklyn shakespeare einstein techno pesto americano cosmo promo chemo garde
+            kanji kana romaji hiragana katakana ramen sushi sensei tofu karaoke origami tsunami
         """)
     }
 }

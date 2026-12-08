@@ -186,8 +186,31 @@ class InputSession(
     private var previousLanguage: Language? = null
         set(value) {
             field = value
-            if (value == null) openBrackets.clear() // a new context
+            if (value == null) {
+                openBrackets.clear()
+                recentLanguages.clear()
+            } // a new context
         }
+    /** Last three committed sentence languages, oldest first. */
+    private val recentLanguages = ArrayList<Language>(3)
+
+    private fun pushSentenceLanguage(language: Language) {
+        previousLanguage = language.sentenceLanguage
+        recentLanguages.add(language.sentenceLanguage)
+        if (recentLanguages.size > 3) recentLanguages.removeAt(0)
+    }
+
+    private fun replaceLastSentenceLanguage(language: Language) {
+        if (recentLanguages.isNotEmpty()) recentLanguages.removeAt(recentLanguages.lastIndex)
+        pushSentenceLanguage(language)
+    }
+
+    /** A single foreign word embedded in a sentence: [A, A, B]. */
+    private val earlierLanguage: Language?
+        get() = recentLanguages.firstOrNull()?.takeIf {
+            recentLanguages.size == 3 && it == recentLanguages[1] && it != recentLanguages[2]
+        }
+
     private var lastCommit: Committed? = null
     /** Language of the current preview, so in-phrase symbols know where they belong. */
     private var previewLanguage: Language? = null
@@ -709,7 +732,7 @@ class InputSession(
         // An English word before the mark keeps it English (to-do, co-op); ra-men isn't one.
         if (!(forced == null && (ch == '-' || ch == '\'') && previewLanguage == Language.ENGLISH &&
               !EnglishModel.shared.isKnownWord(keys) && RomajiComposer.compose(keys, partial = true).strayLetters == 0)) return false
-        val context = DecisionContext(previousLanguage, partial = true)
+        val context = DecisionContext(previousLanguage, partial = true, earlierLanguage = earlierLanguage)
         return engine.decide(keys + ch, context).language == Language.JAPANESE
     }
 
@@ -1152,18 +1175,18 @@ class InputSession(
             lastTrace = Trace(keys, previousLanguage, decision, partial)
             return decision
         }
-        var d = engine.decide(keys, DecisionContext(previousLanguage, partial))
+        var d = engine.decide(keys, DecisionContext(previousLanguage, partial, earlierLanguage = earlierLanguage))
         // A word learned as Japanese while Japanese was on: with it off, the engine without what
         // was learned decides it (sushi stays sushi, not すし). Turned on again, it is learned again.
         if (d.language == Language.JAPANESE && !japaneseEnabled) {
-            d = engine.base.decide(keys, DecisionContext(previousLanguage, partial))
+            d = engine.base.decide(keys, DecisionContext(previousLanguage, partial, earlierLanguage = earlierLanguage))
         }
         // While typing, a consonant at the end may still be waiting for its vowel, which keeps
         // Japanese close and a Korean word under a Strict app's threshold until the word ends
         // (qud: 0.60 while typed, 0.98 at Space). The word as it would go in now decides, so the
         // preview shows what Space commits (병), not English that turns Korean on Space.
         if (partial && d.language == Language.KOREAN && d.confidence < policy.conversionThreshold) {
-            val now = engine.decide(keys, DecisionContext(previousLanguage, partial = false))
+            val now = engine.decide(keys, DecisionContext(previousLanguage, partial = false, earlierLanguage = earlierLanguage))
             if (now.language == Language.KOREAN && now.confidence >= policy.conversionThreshold) d = now
         }
         // Typed with Caps Lock, keys that are loose jamo throughout, two or more, are an acronym
@@ -1206,22 +1229,37 @@ class InputSession(
     /** What Space/Return commits without the switch key: the full-word decision, except that a hesitant
      *  change away from the reading on screen doesn't win (unless Strict kept it English). The
      *  same rule as the preview, so what you see is what you get. */
-    private fun committedLanguage(): Language {
+    private fun committedLanguage(): Language = committedDecision().first
+
+    private fun committedDecision(): Pair<Language, Decision> {
         val d = decide(partial = false)
         // REA: what is committed is what was shown: letters the short-prefix rule kept on screen
         // go in as letters (zi, zio), not as the kana the engine read.
-        if (enginePreview == Language.JAPANESE && previewLanguage == Language.ENGLISH) return Language.ENGLISH
+        if (enginePreview == Language.JAPANESE && previewLanguage == Language.ENGLISH) return Language.ENGLISH to d
         val shown = enginePreview
-        if (shown == null || shown == d.language) return d.language
+        if (shown == null || shown == d.language) return d.language to d
+        // A finished phrase with stray letters, or just one kana and a pending consonant,
+        // cannot keep the Japanese preview at commit.
+        if (shown == Language.JAPANESE && !RomajiComposer.compose(keys).isClean && segmenter?.segment(keys) == null) {
+            val kana = RomajiComposer.compose(keys, partial = true)
+            if (kana.strayLetters > 0 || kana.kanaCount <= 1) return d.language to d
+        }
         // Japanese on screen, kana or kanji: Space converts it, unless the keys are an English
         // word. A short word reads as the start of a longer Japanese one while typed and as
         // English once it ends (zi showed 地 and zio じお, then went in as "zi", "zio"), and a
         // Strict app's short token kept English would go in as letters under its kana (ka under か).
         if (shown == Language.JAPANESE && d.language == Language.ENGLISH &&
             !EnglishModel.shared.isKnownWord(keys) && RomajiComposer.compose(keys).isClean) {
-            return shown
+            return shown to d
         }
-        return if (isWeakFlipAllowed(d, shown, runnerUp = false)) d.language else shown // REA: runnerUp
+        return (if (isWeakFlipAllowed(d, shown, runnerUp = false)) d.language else shown) to d // REA: runnerUp
+    }
+
+    /** Keep context-sensitive mixed splits identical in the preview and the committed word. */
+    private fun mixedReading(keys: String, decision: Decision? = null): String {
+        if (decision?.language == Language.MIXED) return decision.output
+        val decided = engine.decide(keys, DecisionContext())
+        return if (decided.language == Language.MIXED) decided.output else MixedWord.split(keys)?.text ?: keys
     }
 
     /** Whether [decision] may replace the reading on screen: when it's confident, when it's
@@ -1259,7 +1297,9 @@ class InputSession(
             // Hysteresis: a weak flip on one keystroke (わた → "wat" → わたし) isn't shown,
             // except into a dictionary English word, which is what Space/Return will commit.
             val shown = previewLanguage
-            if (shown != null && shown != language && keys.length > 1 && !isWeakFlipAllowed(decision, shown)) {
+            if (shown != null && shown != language && keys.length > 1 &&
+                !(shown == Language.JAPANESE && RomajiComposer.isArrowAlone(keys.dropLast(1))) &&
+                !isWeakFlipAllowed(decision, shown)) {
                 language = shown
             }
             enginePreview = language
@@ -1274,7 +1314,11 @@ class InputSession(
                 language = Language.ENGLISH
             }
             previewLanguage = language
-            show(if (language == Language.JAPANESE) japaneseDisplay() else preview(language) ?: keys, client)
+            show(when {
+                language == Language.JAPANESE -> japaneseDisplay()
+                language == Language.MIXED && decision.language == Language.MIXED -> decision.output
+                else -> preview(language) ?: keys
+            }, client)
         }
     }
 
@@ -1306,7 +1350,7 @@ class InputSession(
             noteRun(korean.text)
             keys = back
             syllableStart = null
-            previousLanguage = Language.KOREAN
+            pushSentenceLanguage(Language.KOREAN)
             previewLanguage = null
             enginePreview = null
             return
@@ -1350,7 +1394,7 @@ class InputSession(
             if (!RomajiComposer.compose(front).isClean) continue
             // Not an English word with a particle (linderman isn't linで그무).
             if (segmenter?.englishWithParticle(front) != null) continue
-            val decision = engine.decide(front, DecisionContext(previousLanguage))
+            val decision = engine.decide(front, DecisionContext(previousLanguage, earlierLanguage = earlierLanguage))
             if (decision.language != Language.JAPANESE || decision.confidence < 0.9) continue
             keys = front
             val japanese = committedJapanese()
@@ -1358,7 +1402,7 @@ class InputSession(
             noteRun(japanese)
             keys = back
             syllableStart = null
-            previousLanguage = Language.JAPANESE
+            pushSentenceLanguage(Language.JAPANESE)
             forced = Language.KOREAN
             forcedByUser = false
             previewLanguage = null
@@ -1371,10 +1415,12 @@ class InputSession(
     private fun preview(language: Language): String? = when (language) {
         Language.ENGLISH -> keys
         Language.KOREAN -> hangul() ?: (if (keys.any(SplittingEngine::joinsWord)) HangulComposer.composeRuns(keys) else null)
-        Language.MIXED -> engine.render(keys, Language.MIXED).takeIf { it != keys }
+        Language.MIXED -> mixedReading(keys).takeIf { it != keys }
         // Only っ and letters (ss: っs) is no Japanese word, so it isn't a reading to hold on to.
-        Language.JAPANESE -> if (!japaneseEnabled || RomajiComposer.compose(keys, partial = true).isOnlySokuon) null
-                             else japaneseReading(partial = true)
+        Language.JAPANESE -> {
+            val kana = RomajiComposer.compose(keys, partial = true)
+            if (!japaneseEnabled || kana.kanaCount == 0 || kana.isOnlySokuon) null else japaneseReading(partial = true)
+        }
     }
 
     private class Word(val keys: String, val text: String, val language: Language, val decided: Language)
@@ -1389,7 +1435,7 @@ class InputSession(
 
     /** Decides the current word, learns a switch-key override, and resets the buffer. */
     private fun finishWord(): Word {
-        val engineChoice = committedLanguage()
+        val (engineChoice, decision) = committedDecision()
         val language = forced ?: pinned ?: engineChoice
         if (language != Language.JAPANESE) dropNMarker()
         // "Back to kana" without the user's switch, or a reading kept while deleting, isn't a
@@ -1399,13 +1445,14 @@ class InputSession(
         val text = when (language) {
             Language.JAPANESE -> committedJapanese()
             Language.KOREAN -> hangul() ?: engine.render(keys, language)
-            else -> engine.render(keys, language)
+            Language.MIXED -> mixedReading(keys, decision)
+            Language.ENGLISH -> keys
         }
         liveSuppressed = false
         liveKept = null
         noteBrackets(text)
         val word = Word(keys, text, language, decided)
-        previousLanguage = language.sentenceLanguage
+        pushSentenceLanguage(language)
         keys = ""
         forced = null
         forcedByUser = false
@@ -1505,7 +1552,7 @@ class InputSession(
         val text = reading + commit.boundary
         client.insertText(text, range)
         if (runText.endsWith(commit.text)) runText = runText.dropLast(commit.text.length) + text
-        previousLanguage = language.sentenceLanguage
+        replaceLastSentenceLanguage(language)
         return commit.copy(language = language, text = text)
     }
 

@@ -27,10 +27,12 @@ class JapaneseModel private constructor(
 
     /** Interpolated trigram probability of [c] after [a] [b] (code points). */
     private fun probability(a: Int, b: Int, c: Int): Double {
+        if (a == START && ((b == 'ん'.code && c != END) || (b == 'を'.code && c == 'ん'.code))) return 1e-6
         val p1 = (unigrams[key(c)].orZero() + 1) / (total + vocabulary)
         val p2 = bigramContexts[key(b)].let { if (it.isNaN()) 0f else bigrams[key(b, c)].orZero() / it }
         val p3 = trigramContexts[key(a, b)].let { if (it.isNaN()) 0f else trigrams[key(a, b, c)].orZero() / it }
-        return (0.6f * p3 + 0.3f * p2 + 0.1f * p1).toDouble()
+        if (p3 == 0f && p2 == 0f) return (0.01f * p1).toDouble()
+        return (0.65f * p3 + 0.27f * p2 + 0.08f * p1).toDouble()
     }
 
     /** Sum of log-probabilities of the kana (and the end of word unless [partial]). */
@@ -42,14 +44,20 @@ class JapaneseModel private constructor(
     }
 
     fun score(keys: String, partial: Boolean = false): Score? {
-        if (keys.isEmpty() || !keys.all { it.isAscii && (it.isLetter() || it in inPhraseSymbols) }) return null
-        val composition = RomajiComposer.compose(keys, partial)
+        if (!canScoreKeys(keys)) return null
+        return score(RomajiComposer.compose(keys, partial), keys.length, partial)
+    }
+
+    fun isKnownWord(kana: String) = kana in corpusWords
+    fun isCommonWord(kana: String) = (corpusWords[kana] ?: 0) >= COMMON_WORD_COUNT
+
+    fun score(composition: RomajiComposer.Result, keyCount: Int, partial: Boolean = false): Score {
         val kana = composition.text.dropLast(composition.pending.length)
             .filter { !it.isAscii && it !in RomajiComposer.punctuation }
         var total = logProbability(kana, partial)
         total += composition.strayLetters * STRAY_LETTER_LOG_P
         if (composition.pending.isNotEmpty()) total += PENDING_LOG_P
-        return Score(total / keys.length, composition)
+        return Score(total / keyCount, composition)
     }
 
     /** Counts by key, sorted for binary search: an IME can't spare boxed hash maps of 100k+ entries. */
@@ -68,6 +76,17 @@ class JapaneseModel private constructor(
     companion object {
         /** Non-letters that belong inside a Japanese phrase: ん (n'), ー, and the full-width symbols (、。？！「」・…). */
         val inPhraseSymbols: Set<Char> = RomajiComposer.symbols.keys + '\''
+
+        const val COMMON_WORD_COUNT = 135
+        fun canScoreKeys(keys: String) = keys.isNotEmpty() && keys.all { it.isAscii && (it.isLetter() || it in inPhraseSymbols) }
+        private val corpusWords: Map<String, Int> by lazy {
+            Resources.lines("japanese_words.txt") { lines ->
+                lines.mapNotNull { line ->
+                    val parts = line.split('\t')
+                    if (parts.size == 2) parts[1].toIntOrNull()?.let { parts[0] to it } else null
+                }.toMap()
+            }.orEmpty()
+        }
 
         const val STRAY_LETTER_LOG_P = -13.0
         const val PENDING_LOG_P = -3.5

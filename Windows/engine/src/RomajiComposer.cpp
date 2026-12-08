@@ -42,7 +42,7 @@ const std::unordered_map<char16_t, std::u16string>& RomajiComposer::numberPunctu
     return map;
 }
 
-const std::unordered_map<std::u16string, std::u16string>& RomajiComposer::table() {
+static const std::unordered_map<std::u16string, std::u16string>& baseTable() {
     static const auto map = [] {
         std::unordered_map<std::u16string, std::u16string> m = {
             {u"a", u"あ"}, {u"i", u"い"}, {u"u", u"う"}, {u"e", u"え"}, {u"o", u"お"},
@@ -79,7 +79,7 @@ const std::unordered_map<std::u16string, std::u16string>& RomajiComposer::table(
             // As macOS and MS-IME accept them (not ca/ci/cu: they made English words read as romaji).
             {u"kwa", u"くぁ"}, {u"gwa", u"ぐぁ"}, {u"xn", u"ん"},
         };
-        for (auto& [symbol, full] : symbols()) m[std::u16string(1, symbol)] = full;
+        for (auto& [symbol, full] : RomajiComposer::symbols()) m[std::u16string(1, symbol)] = full;
         // Contracted sounds: きゃ, ぎゅ, みょ…
         const std::pair<const char16_t*, const char16_t*> rows[] = {
             {u"k", u"き"}, {u"g", u"ぎ"}, {u"s", u"し"}, {u"z", u"じ"}, {u"t", u"ち"}, {u"d", u"ぢ"},
@@ -104,7 +104,7 @@ const std::unordered_map<std::u16string, std::u16string>& RomajiComposer::table(
 static const std::unordered_map<char16_t, std::u16string>& spelling() {
     static const auto map = [] {
         std::unordered_map<char16_t, std::u16string> m = {{u'ん', u"n'"}};
-        for (auto& [key, value] : RomajiComposer::table()) {
+        for (auto& [key, value] : baseTable()) {
             if (value.size() != 1) continue;
             char16_t ch = value[0];
             auto old = m.find(ch);
@@ -116,14 +116,51 @@ static const std::unordered_map<char16_t, std::u16string>& spelling() {
     return map;
 }
 
-/** Every proper prefix of a table entry: what a word may end in while still being typed. */
-static const std::unordered_set<std::u16string>& prefixes() {
-    static const auto set = [] {
-        std::unordered_set<std::u16string> s = {u"n"};
-        for (auto& [key, _] : RomajiComposer::table()) for (size_t length = 1; length < key.size(); length++) s.insert(key.substr(0, length));
-        return s;
+bool RomajiComposer::zSymbols = false;
+
+static const std::unordered_map<std::u16string, std::u16string>& tableWithZ() {
+    static const auto map = [] {
+        auto m = baseTable();
+        const std::unordered_map<std::u16string, std::u16string> z = {
+            {u"zh", u"←"}, {u"zj", u"↓"}, {u"zk", u"↑"}, {u"zl", u"→"},
+            {u"z.", u"…"}, {u"z,", u"‥"}, {u"z[", u"『"}, {u"z]", u"』"},
+            {u"zwa", u"ずぁ"}, {u"zwi", u"ずぃ"}, {u"zwu", u"ずぅ"}, {u"zwe", u"ずぇ"}, {u"zwo", u"ずぉ"},
+        };
+        m.insert(z.begin(), z.end());
+        return m;
     }();
-    return set;
+    return map;
+}
+
+const std::unordered_map<std::u16string, std::u16string>& RomajiComposer::table() {
+    return zSymbols ? tableWithZ() : baseTable();
+}
+
+/** Every proper prefix of a table entry, separately cached for the optional z combinations. */
+static const std::unordered_set<std::u16string>& prefixes() {
+    auto make = [](const auto& table) {
+        std::unordered_set<std::u16string> s = {u"n"};
+        for (auto& [key, _] : table) for (size_t length = 1; length < key.size(); length++) s.insert(key.substr(0, length));
+        return s;
+    };
+    static const auto base = make(baseTable());
+    static const auto withZ = make(tableWithZ());
+    return RomajiComposer::zSymbols ? withZ : base;
+}
+
+bool RomajiComposer::isKana(char16_t ch) {
+    return (ch >= 0x3041 && ch <= 0x3096) || (ch >= 0x30A1 && ch <= 0x30FA);
+}
+
+int RomajiComposer::Result::morae() const {
+    static const std::u16string joiningKana = u"ぁぃぅぇぉゃゅょゎっァィゥェォャュョヮッ";
+    return int(std::count_if(text.begin(), text.end(), [](char16_t ch) { return isKana(ch) && !contains(joiningKana, ch); }));
+}
+
+bool RomajiComposer::isArrowAlone(const std::u16string& keys) {
+    if (!zSymbols || any(keys, isUpperCase)) return false;
+    auto composed = compose(keys);
+    return composed.isClean() && (composed.text == u"←" || composed.text == u"↓" || composed.text == u"↑" || composed.text == u"→");
 }
 
 bool RomajiComposer::Result::isOnlySokuon() const {

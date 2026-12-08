@@ -58,6 +58,8 @@ public:
         double agreement = 0.7;
         /** Per key, the least a Korean word (or a word with a particle) scores. */
         double koreanWordFloor = -1.4;
+        /** Per token penalty for stray jamo mixed with syllables. */
+        double brokenKorean = 2.0;
         /** Added per key to the kana reading's score, as [HeuristicEngine::japaneseOffset]. */
         double japaneseOffset = 1.4;
         /** How far (per key) the split has to lead the best whole-token reading. */
@@ -92,10 +94,10 @@ public:
 
     /** The best split of [keys], if it beats reading the whole token as one language.
      *  Japanese particles only with [japaneseOn]. */
-    std::optional<Split> split(const std::u16string& keys, bool japaneseOn) const;
+    std::optional<Split> split(const std::u16string& keys, bool japaneseOn, std::optional<Language> previousLanguage = std::nullopt) const;
 
     /** The best split and how far it leads the best whole-token reading (for tuning). */
-    std::optional<Scored> scored(const std::u16string& keys, bool japaneseOn) const;
+    std::optional<Scored> scored(const std::u16string& keys, bool japaneseOn, std::optional<Language> previousLanguage = std::nullopt) const;
 
     /** A split that may stand on its own, and its score. */
     struct WordSplit {
@@ -113,16 +115,18 @@ public:
      *  TV광고) switch language at `switchCost`, as a particle does; an ordinary word and a Korean
      *  word (hello월드) are rarer and pay `wordSwitchCost`, so a name that spells like English
      *  stays whole (cartman isn't car스무). */
-    std::pair<double, std::optional<WordSplit>> englishThenKoreanWord(const std::u16string& keys) const;
+    std::pair<double, std::optional<WordSplit>> englishThenKoreanWord(const std::u16string& keys, const RomajiComposer::Result* wholeRomaji = nullptr,
+        const std::optional<HangulComposer::Result>& wholeHangul = std::nullopt) const;
 
     /** Whole Hangul made of syllables people use. */
     bool readsAsKorean(const std::u16string& keys) const;
+    bool readsAsKorean(const HangulComposer::Result& composed) const;
 
     /** The front as English (log-probability of the word); nullopt when it can't be one. */
-    std::optional<double> frontScore(const std::u16string& front) const;
+    std::optional<double> frontScore(const std::u16string& front, bool asName = false, bool forKoreanParticle = false) const;
 
     /** `frontScore`, and whether the front is an acronym or a name typed with its capitals. */
-    std::optional<std::pair<double, bool>> frontReading(const std::u16string& front) const;
+    std::optional<std::pair<double, bool>> frontReading(const std::u16string& front, bool asName = false, bool forKoreanParticle = false) const;
 
     /** GitHub, VSCode, iPhone, macOS: a capital inside, and the part from the last capital a
      *  known word (Hub, Code) or capitals (OS). Not APIdm. The SCOWL level of that last part
@@ -132,20 +136,26 @@ public:
     /** The whole token as Korean, per key. A capital with no shifted jamo (the S of Slack)
      *  can't be Korean. */
     double koreanScore(const std::u16string& keys) const;
+    double koreanScore(const std::u16string& keys, const std::optional<HangulComposer::Result>& composed) const;
 
     /** The whole token as kana, per key: only what keeps it from splitting, as the decision
      *  engine reads a capital as English. Capitals after the first letter aren't romaji
      *  (UIde is UI + で); one at the start may begin a sentence (Kyouha stays whole). */
     double japaneseScore(const std::u16string& keys) const;
+    std::optional<double> rawJapaneseScore(const std::u16string& keys, const RomajiComposer::Result& composed) const;
 
     /** 핸들, 소문은, 행하는: a word of the wider vocabulary, or one with a particle or ending in
      *  the form the word's last syllable takes (씨를, not 씨이 or 씨을). */
-    bool isKoreanWordOrWordWithParticle(const std::u16string& hangul) const;
+    bool isKoreanWordOrWordWithParticle(const std::u16string& hangul, bool allowOneSyllableNoun = false) const;
 
     /** Japanese particles that score `coreParticle` (から, まで, より score `otherParticle`). */
     static const std::unordered_set<std::u16string>& coreJapanese();
     /** Particles that follow a noun most of the time: they score `coreParticle`. */
     static const std::unordered_set<std::u16string>& coreKorean();
+
+    /** Particles an unknown TitleCase name may take, with a broader set in Korean context. */
+    static const std::unordered_set<std::u16string>& afterNameParticles();
+    static const std::unordered_set<std::u16string>& koreanContextNameParticles();
 
     /** API, UI, PR: 2 to 6 capitals. */
     static bool isAcronym(const std::u16string& front);

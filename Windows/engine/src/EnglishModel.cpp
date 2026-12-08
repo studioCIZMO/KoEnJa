@@ -18,15 +18,6 @@ int WordList::indexOf(std::u16string_view word) const {
     return it != sorted.end() && *it == word ? int(it - sorted.begin()) : -1;
 }
 
-/** [^, ^, letters..., $] with ^ and $ both encoded as 0. */
-static std::vector<int> encode(const std::u16string& word) {
-    std::vector<int> codes(2);
-    codes.reserve(word.size() + 3);
-    for (char16_t ch : word) if (ch >= u'a' && ch <= u'z') codes.push_back(ch - u'a' + 1);
-    codes.push_back(0);
-    return codes;
-}
-
 static std::u16string withoutApostrophes(const std::u16string& s) { return filter(s, [](char16_t c) { return c != u'\''; }); }
 
 static WordList makeWords(const std::unordered_map<std::u16string, int>& levels) {
@@ -36,41 +27,71 @@ static WordList makeWords(const std::unordered_map<std::u16string, int>& levels)
     return WordList(std::move(keys));
 }
 
-static std::unordered_map<std::u16string, int> wordLevels(const std::unordered_map<std::u16string, int>& raw) {
-    std::unordered_map<std::u16string, int> levels;
+static const std::unordered_set<std::u16string>& contractionPossessives() {
+    static const std::unordered_set<std::u16string> set = {
+        u"it's", u"let's", u"that's", u"what's", u"who's", u"where's", u"there's", u"here's", u"how's", u"he's", u"she's", u"one's",
+    };
+    return set;
+}
+
+static std::pair<std::unordered_map<std::u16string, int>, std::unordered_map<std::u16string, int>>
+wordLevels(const std::unordered_map<std::u16string, int>& raw) {
+    std::unordered_map<std::u16string, int> levels, apostrophe;
     levels.reserve(raw.size() * 2);
+    auto add = [](auto& map, const auto& word, int level) {
+        auto old = map.find(word);
+        map[word] = old == map.end() ? level : std::min(old->second, level);
+    };
     for (auto& [rawWord, level] : raw) {
-        auto word = withoutApostrophes(rawWord);
+        auto lower = lowercase(rawWord);
+        auto word = withoutApostrophes(lower);
         if (word.empty() || !all(word, isAsciiLetter)) continue;
-        // Many 1–2 letter list entries aren't words people type ("ra", "ko"); only real ones count.
-        if (word.size() > 2 || EnglishModel::shortWords().count(word)) {
-            auto old = levels.find(word);
-            levels[word] = old == levels.end() ? level : std::min(old->second, level);
+        int plainLevel = level;
+        if (lower.find(u'\'') != std::u16string::npos) {
+            add(apostrophe, lower, level);
+            if (endsWith(lower, u"'s") && !contractionPossessives().count(lower)) plainLevel = std::max(level, EnglishModel::KNOWN_LEVEL);
         }
+        if (word.size() > 2 || EnglishModel::shortWords().count(word)) add(levels, word, plainLevel);
     }
-    return levels;
+    return {std::move(levels), std::move(apostrophe)};
 }
 
 EnglishModel::EnglishModel(const std::unordered_map<std::u16string, int>& raw, const std::vector<std::u16string>* spelling,
                            const std::vector<std::u16string>& extraWords)
     : words(std::vector<std::u16string>{}) {
     const int n = SYMBOLS;
-    auto levels = wordLevels(raw);
-    // REA: upstream normalizes the list with the extra words in and keeps a second copy without.
+    auto [levels, apostrophes] = wordLevels(raw);
+    // Keep original stem levels only where extra words override them.
     std::unordered_map<std::u16string, int> extra;
-    for (auto& word : extraWords) extra[lowercase(word)] = EXTRA_LEVEL;
-    for (auto& [word, _] : wordLevels(extra)) {
+    for (auto& word : extraWords) {
+        auto lower = lowercase(word);
+        extra[lower] = everydayTechWords().count(lower) ? COMMON_LEVEL : EXTRA_LEVEL;
+    }
+    auto [extras, extraApostrophes] = wordLevels(extra);
+    for (auto& [word, target] : extras) {
         auto old = levels.find(word);
         stemLevels[word] = old == levels.end() ? std::nullopt : std::optional(old->second);
-        levels[word] = old == levels.end() ? EXTRA_LEVEL : std::min(old->second, int(EXTRA_LEVEL));
+        levels[word] = old == levels.end() ? target : std::min(old->second, target);
     }
+    for (auto& [word, target] : extraApostrophes) {
+        auto old = apostrophes.find(word);
+        apostrophes[word] = old == apostrophes.end() ? target : std::min(old->second, target);
+    }
+    apostropheLevels = std::move(apostrophes);
     auto train = [&](const std::u16string& word) {
         if (word.empty() || !all(word, isAsciiLetter)) return;
-        auto codes = encode(word);
-        for (size_t i = 2; i < codes.size(); i++) {
-            trigrams[(codes[i - 2] * n + codes[i - 1]) * n + codes[i]] += 1.0f;
-            contexts[codes[i - 2] * n + codes[i - 1]] += 1.0f;
-        }
+        int a = 0, b = 0, c = 0;
+        auto step = [&](int d) {
+            int bc = b * n + c;
+            trigrams[bc * n + d] += 1.0f;
+            contexts[bc] += 1.0f;
+            int abc = a * n * n + bc;
+            fourgrams[abc * n + d] += 1.0f;
+            fourContexts[abc] += 1.0f;
+            a = b; b = c; c = d;
+        };
+        for (char16_t ch : lowercase(word)) step(ch - u'a' + 1);
+        step(0);
     };
     if (spelling) for (auto& word : *spelling) train(word);
     else for (auto& [word, _] : levels) train(word);
@@ -87,24 +108,49 @@ std::optional<int> EnglishModel::levelOf(std::u16string_view word) const {
 
 double EnglishModel::averageLogProbability(const std::u16string& token) const {
     const int n = SYMBOLS;
-    auto codes = encode(lowercase(token));
-    if (codes.size() <= 3) return -10.0;
-    double total = 0.0;
-    for (size_t i = 2; i < codes.size(); i++) {
-        float c = trigrams[(codes[i - 2] * n + codes[i - 1]) * n + codes[i]];
-        float t = contexts[codes[i - 2] * n + codes[i - 1]];
-        // Float arithmetic and a float log (Kotlin's ln(Float): the double log rounded to float).
-        float p = (c + smoothing) / (t + smoothing * float(n));
-        total += double(float(std::log(double(p))));
+    int a = 0, b = 0, c = 0, letters = 0;
+    bool hasUpper = false;
+    double total3 = 0.0, total4 = 0.0;
+    auto step = [&](int d) {
+        int bc = b * n + c;
+        float p3 = (trigrams[bc * n + d] + smoothing) / (contexts[bc] + smoothing * float(n));
+        total3 += std::log(double(p3));
+        int abc = a * n * n + bc;
+        float p4 = (fourgrams[abc * n + d] + smoothing) / (fourContexts[abc] + smoothing * float(n));
+        total4 += std::log(double(p4));
+        a = b; b = c; c = d;
+    };
+    for (char16_t ch : token) {
+        if (ch >= u'a' && ch <= u'z') { letters++; step(ch - u'a' + 1); }
+        else if (ch >= u'A' && ch <= u'Z') { hasUpper = true; letters++; step(ch - u'A' + 1); }
     }
-    return total / double(codes.size() - 2);
+    if (letters <= 1) return -10.0;
+    step(0);
+    double avg3 = total3 / double(letters + 1);
+    if (letters < 5 || hasUpper) return avg3;
+    double avg4 = total4 / double(letters + 1);
+    return avg3 + std::clamp(0.35 * (avg4 - avg3), -0.25, 0.25);
 }
 
 std::optional<int> EnglishModel::level(const std::u16string& token) const {
-    const auto lowered = withoutApostrophes(lowercase(token));
+    const auto lower = lowercase(token);
+    if (lower.find(u'\'') != std::u16string::npos) {
+        if (endsWith(lower, u"'s") && !contractionPossessives().count(lower)) {
+            auto stem = dropLast(lower, 2);
+            if (stem.size() >= 2 && stem.find(u'\'') == std::u16string::npos) {
+                auto stemLevel = level(stem);
+                auto exactLevel = apostropheLevels.find(lower);
+                if (stemLevel && exactLevel != apostropheLevels.end()) return std::min(*stemLevel, exactLevel->second);
+                if (stemLevel) return stemLevel;
+            }
+        }
+        auto exact = apostropheLevels.find(lower);
+        if (exact != apostropheLevels.end()) return exact->second;
+    }
+    const auto lowered = withoutApostrophes(lower);
     const std::u16string_view w = lowered;
     if (auto l = levelOf(w)) return l;
-    std::optional<int> best;
+    bool matched = false;
     // SCOWL lists the inflections of its words, so a guessed one counts only for a stem the
     // list itself ranks above its rarest known level: thru (50, and 35 only as one of
     // [commonWords]) + s is no word, and thrus is 소견.
@@ -112,10 +158,10 @@ std::optional<int> EnglishModel::level(const std::u16string& token) const {
         // REA: stemLevels holds only the words [commonWords] changed.
         auto listed = stemLevels.find(std::u16string(stem));
         auto l = listed != stemLevels.end() ? listed->second : levelOf(stem);
-        if (l && *l < KNOWN_LEVEL) best = best ? std::min(*best, *l) : *l;
+        if (l && *l < KNOWN_LEVEL) matched = true;
     };
     // Stems of 3+ letters: ths isn't the+s, ehs isn't eh+s.
-    for (std::u16string_view suffix : {u"s", u"es", u"ed", u"d", u"ing", u"ly", u"er", u"ers", u"est"}) {
+    for (std::u16string_view suffix : {u"es", u"ed", u"ing", u"er", u"ers", u"est"}) {
         if (w.size() <= suffix.size() + 2 || !w.ends_with(suffix)) continue;
         auto stem = w.substr(0, w.size() - suffix.size());
         consider(stem);
@@ -123,11 +169,15 @@ std::optional<int> EnglishModel::level(const std::u16string& token) const {
         // running → run, stopped → stop
         if (stem.size() >= 2 && stem[stem.size() - 2] == stem.back()) consider(stem.substr(0, stem.size() - 1));
     }
+    // Only vowel-initial suffixes restore silent e or undo a doubled consonant.
+    for (std::u16string_view suffix : {u"s", u"ly"}) {
+        if (w.size() > suffix.size() + 2 && w.ends_with(suffix)) consider(w.substr(0, w.size() - suffix.size()));
+    }
     // stories → story, denied → deny, heavier → heavy
     for (std::u16string_view suffix : {u"ies", u"ied", u"ier", u"iest", u"iers"}) {
         if (w.size() > suffix.size() + 1 && w.ends_with(suffix)) consider(std::u16string(w.substr(0, w.size() - suffix.size())) + u"y");
     }
-    return best;
+    return matched ? std::optional(KNOWN_LEVEL) : std::nullopt;
 }
 
 bool EnglishModel::isKnownWord(const std::u16string& token) const {
@@ -194,6 +244,14 @@ const std::unordered_set<std::u16string>& EnglishModel::shortWords() {
     return set;
 }
 
+const std::unordered_set<std::u16string>& EnglishModel::everydayTechWords() {
+    static const auto list = rea::words(uR"(
+        api apis app apps cli css git github html http https json npm pdf pkg sql ssh url urls usb wifi www xml yaml zsh
+    )");
+    static const std::unordered_set<std::u16string> set(list.begin(), list.end());
+    return set;
+}
+
 const std::vector<std::u16string>& EnglishModel::commonWords() {
     static const auto list = rea::words(uR"(
         ok okay hi hey yeah yep nope lol omg btw thx thanks pls please email emails app apps api apis url urls
@@ -202,10 +260,13 @@ const std::vector<std::u16string>& EnglishModel::commonWords() {
         login logout signup username password online offline website blog vlog youtube google slack notion figma
         debug deploy refactor config backend frontend database cache server client async await todo todos ai llm gpt
         claude chatgpt laptop smartphone selfie emoji internet podcast startup dev devs devops ui ux
+        cli sdk cpu gpu ram ssd pdf pkg csv sql jwt oauth cors grpc wasm zig bun deno vite linux ubuntu nginx redis
+        postgres mysql sqlite aws gcp azure vercel supabase sudo ssh zsh gps aka nasa gdp araso mojo keychain
         wanna gonna gotta kinda sorta outta lemme gimme dunno yeah yup nah ain cuz tho thru hiya kiddo sayin
         goin doin nothin somethin y'all ya yo hey oi aye
         wouldn couldn shouldn didn doesn isn wasn weren hasn haven hadn needn mustn aren mightn
-        makeup brooklyn shakespeare einstein techno pesto americano cosmo promo garde kanji kana romaji ramen
+        makeup brooklyn shakespeare einstein techno pesto americano cosmo promo chemo garde
+        kanji kana romaji hiragana katakana ramen sushi sensei tofu karaoke origami tsunami
     )");
     return list;
 }

@@ -3,8 +3,8 @@ package com.netmaru.rea.engine
 import kotlin.math.min
 
 /**
- * Romaji → hiragana, following the conventions of the macOS and Microsoft
- * Japanese input methods (nn/n' → ん, doubled consonants → っ, x/l small kana,
+ * Romaji → hiragana, following the conventions of the Microsoft and Google
+ * Japanese input methods (nn/n'/xn → ん, rennai → れんあい, onnna → おんな, doubled consonants → っ, x/l small kana,
  * - → ー). Letters that can't become kana are kept and counted: like stray jamo
  * for Hangul, they are the strongest sign the user wasn't typing Japanese.
  */
@@ -23,6 +23,20 @@ object RomajiComposer {
         /** Only っ and letters (ff: っf, sss: っっs): a doubled consonant at the start with no
          *  kana after it, which no Japanese word is (って has kana after its っ). */
         val isOnlySokuon get() = text.firstOrNull() == 'っ' && text.all { it == 'っ' || it.isAsciiLetter }
+        /** Small kana join the preceding beat; っ, letters, ー and marks do not count. */
+        val morae get() = text.count { isKana(it) && it !in joiningKana }
+    }
+
+    fun isKana(ch: Char) = ch.code in 0x3041..0x3096 || ch.code in 0x30A1..0x30FA
+    private val joiningKana = "ぁぃぅぇぉゃゅょゎっァィゥェォャュョヮッ".toSet()
+
+    /** Optional Google-style z combinations (arrows, marks, and the ずぁ row). */
+    var zSymbols = false
+
+    fun isArrowAlone(keys: String): Boolean {
+        if (!zSymbols || keys.any { it.isUpperCase() }) return false
+        val composed = compose(keys)
+        return composed.isClean && composed.text in setOf("←", "↓", "↑", "→")
     }
 
     /** [partial]: the word is still being typed, so a trailing "k" or "n" is waiting for its vowel rather than stray. */
@@ -31,6 +45,8 @@ object RomajiComposer {
         // vowel shows P, not p).
         val typed = keys
         val chars = String(CharArray(typed.length) { typed[it].let { c -> if (c.isAscii) c.lowercaseChar() else c } })
+        val table = table
+        val prefixes = prefixes
         val out = StringBuilder()
         var stray = 0
         var kana = 0
@@ -118,7 +134,7 @@ object RomajiComposer {
     private val vowels = setOf('a', 'i', 'u', 'e', 'o')
     private val consonants = "bcdfghjklmpqrstvwxyz".toSet()
 
-    val table: Map<String, String> = HashMap<String, String>().apply {
+    private val baseTable: Map<String, String> = HashMap<String, String>().apply {
         putAll(mapOf(
             "a" to "あ", "i" to "い", "u" to "う", "e" to "え", "o" to "お",
             "ka" to "か", "ki" to "き", "ku" to "く", "ke" to "け", "ko" to "こ",
@@ -172,7 +188,7 @@ object RomajiComposer {
      *  vowel typed after it can't take it over (n'a is んあ, na would be な). */
     private val spelling: Map<Char, String> = HashMap<Char, String>().apply {
         put('ん', "n'")
-        for ((key, value) in table) {
+        for ((key, value) in baseTable) {
             if (value.length != 1) continue
             val ch = value[0]
             val old = get(ch)
@@ -182,7 +198,17 @@ object RomajiComposer {
     }
 
     /** Every proper prefix of a table entry: what a word may end in while still being typed. */
-    private val prefixes: Set<String> = HashSet<String>().apply {
+    private val zTable = mapOf(
+        "zh" to "←", "zj" to "↓", "zk" to "↑", "zl" to "→",
+        "z." to "…", "z," to "‥", "z[" to "『", "z]" to "』",
+        "zwa" to "ずぁ", "zwi" to "ずぃ", "zwu" to "ずぅ", "zwe" to "ずぇ", "zwo" to "ずぉ",
+    )
+    private val tableWithZ = zTable + baseTable
+    val table get() = if (zSymbols) tableWithZ else baseTable
+    private val basePrefixes = prefixesOf(baseTable)
+    private val prefixesWithZ = prefixesOf(tableWithZ)
+    private val prefixes get() = if (zSymbols) prefixesWithZ else basePrefixes
+    private fun prefixesOf(table: Map<String, String>): Set<String> = HashSet<String>().apply {
         add("n")
         for (key in table.keys) for (length in 1 until key.length) add(key.take(length))
     }

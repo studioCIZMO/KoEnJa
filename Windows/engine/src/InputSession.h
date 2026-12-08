@@ -339,6 +339,8 @@ private:
     bool addedNMarker = false;
     /** Set through setPreviousLanguage: a new context (nullopt) also forgets open brackets. */
     std::optional<Language> previousLanguage;
+    /** Last three committed sentence languages, oldest first. */
+    std::vector<Language> recentLanguages;
     std::optional<Committed> lastCommit;
     /** Language of the current preview, so in-phrase symbols know where they belong. */
     std::optional<Language> previewLanguage;
@@ -394,6 +396,9 @@ private:
     bool digitsFullWidth() const;
     bool isLive() const;
     void setPreviousLanguage(std::optional<Language> value);
+    void pushSentenceLanguage(Language language);
+    void replaceLastSentenceLanguage(Language language);
+    std::optional<Language> earlierLanguage() const;
 
     void cancelComposition(TextClient& client);
     bool readsAsKoreanWord();
@@ -432,6 +437,8 @@ private:
     Decision decide(bool partial);
     Language currentLanguage();
     Language committedLanguage();
+    std::pair<Language, Decision> committedDecision();
+    std::u16string mixedReading(const std::u16string& keys, const Decision* decision = nullptr);
     bool isWeakFlipAllowed(const Decision& decision, Language shown, bool runnerUp = true);
     void updatePreview(TextClient& client);
     void show(const std::u16string& text, TextClient& client);

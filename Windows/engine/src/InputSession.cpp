@@ -98,7 +98,27 @@ bool InputSession::digitsFullWidth() const { return japaneseEnabled && fullWidth
 
 void InputSession::setPreviousLanguage(std::optional<Language> value) {
     previousLanguage = value;
-    if (!value) openBrackets.clear(); // a new context
+    if (!value) {
+        openBrackets.clear();
+        recentLanguages.clear();
+    } // a new context
+}
+
+void InputSession::pushSentenceLanguage(Language language) {
+    setPreviousLanguage(sentenceLanguage(language));
+    recentLanguages.push_back(sentenceLanguage(language));
+    if (recentLanguages.size() > 3) recentLanguages.erase(recentLanguages.begin());
+}
+
+void InputSession::replaceLastSentenceLanguage(Language language) {
+    if (!recentLanguages.empty()) recentLanguages.pop_back();
+    pushSentenceLanguage(language);
+}
+
+std::optional<Language> InputSession::earlierLanguage() const {
+    if (recentLanguages.size() == 3 && recentLanguages[0] == recentLanguages[1] &&
+        recentLanguages[0] != recentLanguages[2]) return recentLanguages[0];
+    return std::nullopt;
 }
 
 void InputSession::activate() {
@@ -657,7 +677,7 @@ bool InputSession::belongsToJapanesePhrase(char16_t ch) {
     // An English word before the mark keeps it English (to-do, co-op); ra-men isn't one.
     if (!(!forced && (ch == u'-' || ch == u'\'') && previewLanguage == Language::ENGLISH &&
           !EnglishModel::shared().isKnownWord(keys) && RomajiComposer::compose(keys, true).strayLetters == 0)) return false;
-    DecisionContext context{previousLanguage, true};
+    DecisionContext context{previousLanguage, true, std::nullopt, earlierLanguage()};
     return engine->decide(keys + ch, context).language == Language::JAPANESE;
 }
 
@@ -1146,18 +1166,18 @@ Decision InputSession::decide(bool partial) {
         lastTrace = Trace{keys, previousLanguage, decision, partial};
         return decision;
     }
-    auto d = engine->decide(keys, DecisionContext{previousLanguage, partial});
+    auto d = engine->decide(keys, DecisionContext{previousLanguage, partial, std::nullopt, earlierLanguage()});
     // A word learned as Japanese while Japanese was on: with it off, the engine without what
     // was learned decides it (sushi stays sushi, not すし). Turned on again, it is learned again.
     if (d.language == Language::JAPANESE && !japaneseEnabled) {
-        d = engine->base->decide(keys, DecisionContext{previousLanguage, partial});
+        d = engine->base->decide(keys, DecisionContext{previousLanguage, partial, std::nullopt, earlierLanguage()});
     }
     // While typing, a consonant at the end may still be waiting for its vowel, which keeps
     // Japanese close and a Korean word under a Strict app's threshold until the word ends
     // (qud: 0.60 while typed, 0.98 at Space). The word as it would go in now decides, so the
     // preview shows what Space commits (병), not English that turns Korean on Space.
     if (partial && d.language == Language::KOREAN && d.confidence < policy.conversionThreshold) {
-        auto now = engine->decide(keys, DecisionContext{previousLanguage, false});
+        auto now = engine->decide(keys, DecisionContext{previousLanguage, false, std::nullopt, earlierLanguage()});
         if (now.language == Language::KOREAN && now.confidence >= policy.conversionThreshold) d = now;
     }
     // Typed with Caps Lock, keys that are loose jamo throughout, two or more, are an acronym
@@ -1188,22 +1208,36 @@ Language InputSession::currentLanguage() { return forced ? *forced : pinned ? *p
 /** What Space/Return commits without the switch key: the full-word decision, except that a hesitant
  *  change away from the reading on screen doesn't win (unless Strict kept it English). The
  *  same rule as the preview, so what you see is what you get. */
-Language InputSession::committedLanguage() {
+Language InputSession::committedLanguage() { return committedDecision().first; }
+
+std::pair<Language, Decision> InputSession::committedDecision() {
     auto d = decide(false);
-    // REA: what is committed is what was shown: letters the short-prefix rule kept on screen
-    // go in as letters (zi, zio), not as the kana the engine read.
-    if (enginePreview == Language::JAPANESE && previewLanguage == Language::ENGLISH) return Language::ENGLISH;
+    // Commit the Latin letters that the short-prefix rule kept on screen (zi, zio).
+    if (enginePreview == Language::JAPANESE && previewLanguage == Language::ENGLISH) return {Language::ENGLISH, d};
     auto shown = enginePreview;
-    if (!shown || *shown == d.language) return d.language;
-    // Japanese on screen, kana or kanji: Space converts it, unless the keys are an English
-    // word. A short word reads as the start of a longer Japanese one while typed and as
-    // English once it ends (zi showed 地 and zio じお, then went in as "zi", "zio"), and a
-    // Strict app's short token kept English would go in as letters under its kana (ka under か).
+    if (!shown || *shown == d.language) return {d.language, d};
+    // Stray letters inside a phrase, or one kana with a pending consonant, cannot
+    // hold a Japanese preview at commit. Longer phrases may keep their pending tail.
+    if (*shown == Language::JAPANESE && !RomajiComposer::compose(keys).isClean() &&
+        !(segmenter && segmenter->segment(keys))) {
+        auto kana = RomajiComposer::compose(keys, true);
+        if (kana.strayLetters > 0 || kana.kanaCount <= 1) return {d.language, d};
+    }
+    // A clean Japanese preview stays Japanese unless the keys are a known English word.
     if (*shown == Language::JAPANESE && d.language == Language::ENGLISH &&
         !EnglishModel::shared().isKnownWord(keys) && RomajiComposer::compose(keys).isClean()) {
-        return *shown;
+        return {*shown, d};
     }
-    return isWeakFlipAllowed(d, *shown, false) ? d.language : *shown; // REA: runnerUp
+    return {isWeakFlipAllowed(d, *shown, false) ? d.language : *shown, d};
+}
+
+/** Reuse the decision's split so preview and commit render the same mixed word. */
+std::u16string InputSession::mixedReading(const std::u16string& keys, const Decision* decision) {
+    if (decision && decision->language == Language::MIXED) return decision->output;
+    auto decided = engine->decide(keys, DecisionContext{});
+    if (decided.language == Language::MIXED) return decided.output;
+    auto mixed = MixedWord::split(keys);
+    return mixed ? mixed->text() : keys;
 }
 
 /** Whether [decision] may replace the reading on screen: when it's confident, when it's
@@ -1242,7 +1276,9 @@ void InputSession::updatePreview(TextClient& client) {
         // Hysteresis: a weak flip on one keystroke (わた → "wat" → わたし) isn't shown,
         // except into a dictionary English word, which is what Space/Return will commit.
         auto shown = previewLanguage;
-        if (shown && *shown != language && keys.size() > 1 && !isWeakFlipAllowed(decision, *shown)) {
+        if (shown && *shown != language && keys.size() > 1 &&
+            !(*shown == Language::JAPANESE && RomajiComposer::isArrowAlone(dropLast(keys, 1))) &&
+            !isWeakFlipAllowed(decision, *shown)) {
             language = *shown;
         }
         enginePreview = language;
@@ -1258,7 +1294,9 @@ void InputSession::updatePreview(TextClient& client) {
             language = Language::ENGLISH;
         }
         previewLanguage = language;
-        show(language == Language::JAPANESE ? japaneseDisplay() : preview(language).value_or(keys), client);
+        show(language == Language::JAPANESE ? japaneseDisplay()
+             : language == Language::MIXED && decision.language == Language::MIXED ? decision.output
+             : preview(language).value_or(keys), client);
     }
 }
 
@@ -1293,7 +1331,7 @@ void InputSession::splitOffKoreanBeforeOther(TextClient& client) {
         keys = back;
         client.keyTextBegins(); // the suffix shown next carries this key
         syllableStart.reset();
-        setPreviousLanguage(Language::KOREAN);
+        pushSentenceLanguage(Language::KOREAN);
         previewLanguage.reset();
         enginePreview.reset();
         return;
@@ -1341,7 +1379,7 @@ void InputSession::splitOffJapaneseBeforeKorean(TextClient& client) {
         if (!RomajiComposer::compose(front).isClean()) continue;
         // Not an English word with a particle (linderman isn't linで그무).
         if (segmenter && segmenter->englishWithParticle(front)) continue;
-        auto decision = engine->decide(front, DecisionContext{previousLanguage});
+        auto decision = engine->decide(front, DecisionContext{previousLanguage, false, std::nullopt, earlierLanguage()});
         if (decision.language != Language::JAPANESE || decision.confidence < 0.9) continue;
         keys = front;
         auto japanese = committedJapanese();
@@ -1350,7 +1388,7 @@ void InputSession::splitOffJapaneseBeforeKorean(TextClient& client) {
         keys = back;
         client.keyTextBegins(); // the suffix shown next carries this key
         syllableStart.reset();
-        setPreviousLanguage(Language::JAPANESE);
+        pushSentenceLanguage(Language::JAPANESE);
         forced = Language::KOREAN;
         forcedByUser = false;
         previewLanguage.reset();
@@ -1369,13 +1407,15 @@ std::optional<std::u16string> InputSession::preview(Language language) {
             return std::nullopt;
         }
         case Language::MIXED: {
-            auto mixed = engine->render(keys, Language::MIXED);
+            auto mixed = mixedReading(keys);
             if (mixed == keys) return std::nullopt;
             return mixed;
         }
         case Language::JAPANESE:
             // Only っ and letters (ss: っs) is no Japanese word, so it isn't a reading to hold on to.
-            if (!japaneseEnabled || RomajiComposer::compose(keys, true).isOnlySokuon()) return std::nullopt;
+            if (!japaneseEnabled) return std::nullopt;
+            auto kana = RomajiComposer::compose(keys, true);
+            if (kana.kanaCount == 0 || kana.isOnlySokuon()) return std::nullopt;
             return japaneseReading(true);
     }
     return std::nullopt;
@@ -1392,7 +1432,7 @@ void InputSession::wordEnds(Language language, Language engineChoice) {
 
 /** Decides the current word, learns a switch-key override, and resets the buffer. */
 InputSession::Word InputSession::finishWord() {
-    Language engineChoice = committedLanguage();
+    auto [engineChoice, decision] = committedDecision();
     Language language = forced ? *forced : pinned ? *pinned : engineChoice;
     if (language != Language::JAPANESE) dropNMarker();
     // "Back to kana" without the user's switch, or a reading kept while deleting, isn't a
@@ -1402,12 +1442,13 @@ InputSession::Word InputSession::finishWord() {
     std::u16string text;
     if (language == Language::JAPANESE) text = committedJapanese();
     else if (language == Language::KOREAN) { auto h = hangul(); text = h ? *h : engine->render(keys, language); }
-    else text = engine->render(keys, language);
+    else if (language == Language::MIXED) text = mixedReading(keys, &decision);
+    else text = keys;
     liveSuppressed = false;
     liveKept.reset();
     noteBrackets(text);
     Word word{keys, text, language, decided};
-    setPreviousLanguage(sentenceLanguage(language));
+    pushSentenceLanguage(language);
     keys = u"";
     forced.reset();
     forcedByUser = false;
@@ -1513,7 +1554,7 @@ std::optional<InputSession::Committed> InputSession::cycle(const Committed& comm
     auto text = reading + commit.boundaryIn(language);
     client.insertText(text, range);
     if (endsWith(runText, commit.text)) runText = dropLast(runText, commit.text.size()) + text;
-    setPreviousLanguage(sentenceLanguage(language));
+    replaceLastSentenceLanguage(language);
     Committed cycled = commit;
     cycled.language = language;
     cycled.text = text;

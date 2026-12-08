@@ -8,8 +8,8 @@
 namespace rea {
 
 /**
- * Romaji → hiragana, following the conventions of the macOS and Microsoft
- * Japanese input methods (nn/n' → ん, doubled consonants → っ, x/l small kana,
+ * Romaji → hiragana, following the conventions of the Microsoft and Google
+ * Japanese input methods (nn/n'/xn → ん, rennai → れんあい, onnna → おんな, doubled consonants → っ, x/l small kana,
  * - → ー). Letters that can't become kana are kept and counted: like stray jamo
  * for Hangul, they are the strongest sign the user wasn't typing Japanese.
  */
@@ -28,7 +28,14 @@ namespace RomajiComposer {
         /** Only っ and letters (ff: っf, sss: っっs): a doubled consonant at the start with no
          *  kana after it, which no Japanese word is (って has kana after its っ). */
         bool isOnlySokuon() const;
+        /** Spoken beats, excluding joining small kana, sokuon, letters and marks. */
+        int morae() const;
     };
+
+    bool isKana(char16_t ch);
+    /** Optional Google-style z combinations (arrows, marks and the ずぁ row). */
+    extern bool zSymbols;
+    bool isArrowAlone(const std::u16string& keys);
 
     /** [partial]: the word is still being typed, so a trailing "k" or "n" is waiting for its vowel rather than stray. */
     Result compose(const std::u16string& keys, bool partial = false);

@@ -43,6 +43,8 @@ struct DecisionContext {
     bool partial = false;
     /** The language the user corrected these keys to once (a weak dictionary entry). */
     std::optional<Language> nudge;
+    /** Surrounding sentence language when the preceding word is an embedded foreign word. */
+    std::optional<Language> earlierLanguage;
 };
 
 struct Decision {
@@ -106,6 +108,12 @@ public:
      *  stay English. */
     double koreanKnownFloorLong = -1.4;
     double koreanKnownFloorShort = -2.0;
+    /** Japanese vocabulary floors, applied in Japanese context on the post-offset scale. */
+    double japaneseKnownFloorLong = -1.4;
+    double japaneseKnownFloorShort = -2.0;
+    /** A sufficiently long, likely kana phrase can switch away from an English sentence. */
+    int japanesePhraseKana = 4;
+    double japanesePhraseScore = -3.0;
     /** How far Japanese must lead before a known English word is turned into kana
      *  outside Japanese text. */
     double englishWordProtection = 1.0;

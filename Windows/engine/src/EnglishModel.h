@@ -25,7 +25,7 @@ private:
 };
 
 /**
- * Character-trigram language model plus a word list with how common each word is, from
+ * Character 3-gram and 4-gram language model plus a word list with how common each word is, from
  * SCOWL (Data/english_words.txt: word<TAB>level, 10 = most common … 60).
  *
  * [raw]: word → level; [spelling]: the words letter trigrams are trained on (nullptr: the list's).
@@ -69,6 +69,7 @@ public:
 
     /** A word people use (SCOWL level ≤ 50, or one of [commonWords]). */
     bool isKnownWord(const std::u16string& token) const;
+    bool isListedWord(const std::u16string& token) const { return level(token).has_value(); }
 
     /** Everyday English (level ≤ 20): kept English even right after Korean or Japanese. */
     bool isCommonWord(const std::u16string& token) const;
@@ -79,15 +80,19 @@ public:
     static const std::unordered_set<std::u16string>& shortWords();
     /** Everyday/technical words SCOWL is missing or ranks rare. */
     static const std::vector<std::u16string>& commonWords();
+    static const std::unordered_set<std::u16string>& everydayTechWords();
 
 private:
     static constexpr int SYMBOLS = 27;
     // Symbols: 0 = word boundary, 1...26 = a...z
+    std::vector<float> fourgrams = std::vector<float>(SYMBOLS * SYMBOLS * SYMBOLS * SYMBOLS);
+    std::vector<float> fourContexts = std::vector<float>(SYMBOLS * SYMBOLS * SYMBOLS);
     std::vector<float> trigrams = std::vector<float>(SYMBOLS * SYMBOLS * SYMBOLS);
     std::vector<float> contexts = std::vector<float>(SYMBOLS * SYMBOLS);
     /** The words (lowercase, letters only) and each one's SCOWL level. */
     WordList words;
     std::vector<signed char> levels;
+    std::unordered_map<std::u16string, int> apostropheLevels;
     /** The levels a guessed inflection may take from its stem: the list's own, not [commonWords]
      *  (absent: `levels`). REA: only the words [commonWords] changed (nullopt: not listed). */
     std::unordered_map<std::u16string, std::optional<int>> stemLevels;

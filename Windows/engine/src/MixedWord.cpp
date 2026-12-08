@@ -16,7 +16,7 @@ namespace rea {
 const std::unordered_set<std::u16string>& MixedWord::suffixes() {
     static const auto list = words(uR"(
         에 에서 에게 에는 에서는 에도 에서도 의 을 를 은 는 이 가 도 로 으로 와 과 랑 이랑 하고 한테 까지 부터 만 보다
-        처럼 이나 나 이야 야 이에요 예요 이다 입니다 인데 이라 이라고 라고 으로는 로는 으로도 로도 이고 이지 이랑은
+        처럼 이나 나 이야 야 이에요 예요 이다 입니다 인데 이라 이라고 라고 으로는 로는 으로도 로도 이고 이지 이랑은 면 이면
         했어 했다 했어요 했는데 했고 했지 했음 해서 해야 하는 하면 하고 하기 하게 하다 해 해요 합니다 할 한 함 하자 해줘 해봐
         됐어 됐다 된 되는 되면 돼 돼요 됩니다 같은 같아 적 적인 적으로 스럽게 같이 들 들이 들을 들은 에요 이요 를요 을요
         같은건 같은거 같은게 같은걸 같은데 같다 같네 같아서 같은지 같고 같아요 인가 인지 인데요 인건 인게 인거
@@ -31,7 +31,7 @@ const std::vector<std::pair<std::u16string, std::u16string>>& MixedWord::pairedP
         {u"을", u"를"}, {u"은", u"는"}, {u"이", u"가"}, {u"과", u"와"}, {u"이랑", u"랑"}, {u"이랑은", u"랑은"},
         {u"으로", u"로"}, {u"으로는", u"로는"}, {u"으로도", u"로도"}, {u"으론", u"론"}, {u"으로서", u"로서"},
         {u"이나", u"나"}, {u"이야", u"야"}, {u"이라", u"라"}, {u"이라고", u"라고"}, {u"이라는", u"라는"}, {u"이란", u"란"},
-        {u"이에요", u"예요"},
+        {u"이에요", u"예요"}, {u"이면", u"면"},
     };
     return list;
 }
@@ -114,7 +114,10 @@ Decision SplittingEngine::decide(const std::u16string& keys, const DecisionConte
     // English word + particle, Korean (github에) or with Japanese on Japanese (githubで),
     // when that reading beats the whole token in one language. Before English + Korean
     // word: beautywo is beauty + を, not beau + 쇼재.
-    if (auto split = particles->split(keys, japanese != nullptr)) {
+    auto previous = context.previousLanguage ? std::optional(sentenceLanguage(*context.previousLanguage)) : std::nullopt;
+    auto earlier = context.earlierLanguage ? std::optional(sentenceLanguage(*context.earlierLanguage)) : std::nullopt;
+    auto splitContext = previous == Language::KOREAN || earlier == Language::KOREAN ? std::optional(Language::KOREAN) : previous;
+    if (auto split = particles->split(keys, japanese != nullptr, splitContext)) {
         if (auto korean = std::get_if<ParticleSplitter::Korean>(&*split)) {
             return Decision{Language::MIXED, CONFIDENCE, korean->mixed.text(), u"split " + korean->mixed.english + u"+" + korean->mixed.korean};
         }
@@ -142,7 +145,8 @@ std::optional<Decision> SplittingEngine::decideJoined(const std::u16string& keys
     }
     auto known = [&](const std::u16string& s) { return english.isKnownWord(s); };
     if (baseDecision.language == Language::JAPANESE && RomajiComposer::compose(keys).strayLetters == 0 &&
-        !(!segments.empty() && segments[0].size() >= 3 && known(segments[0])) &&
+        ((context.previousLanguage && sentenceLanguage(*context.previousLanguage) == Language::JAPANESE) ||
+         !(!segments.empty() && segments[0].size() >= 3 && known(segments[0]))) &&
         !std::all_of(segments.begin(), segments.end(), known)) return baseDecision;
 
     struct Piece { std::u16string text; bool letters; };

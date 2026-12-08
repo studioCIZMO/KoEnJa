@@ -35,7 +35,10 @@ std::u16string raw(Language language) {
 
 Language nextLanguage(Language language, const std::u16string& keys, bool japanese, std::optional<bool> splits) {
     std::vector<Language> available;
-    for (auto l : {Language::ENGLISH, Language::MIXED, Language::KOREAN, Language::JAPANESE}) {
+    const std::vector<Language> order = japanese && RomajiComposer::isArrowAlone(keys)
+        ? std::vector<Language>{Language::JAPANESE, Language::KOREAN, Language::ENGLISH, Language::MIXED}
+        : std::vector<Language>{Language::ENGLISH, Language::MIXED, Language::KOREAN, Language::JAPANESE};
+    for (auto l : order) {
         bool ok = false;
         switch (l) {
             case Language::ENGLISH: ok = true; break;
@@ -109,49 +112,103 @@ Decision HeuristicEngine::decide(const std::u16string& keys, const DecisionConte
         }
     }
 
+    if (japanese && RomajiComposer::isArrowAlone(keys)) {
+        return Decision{Language::JAPANESE, 0.99, RomajiComposer::compose(keys).text, u"a z arrow", Language::KOREAN};
+    }
+
     double e = english.averageLogProbability(filter(keys, isLetter));
-    // Also while typing: the preview must show what Space/Return will commit.
-    bool known = english.isKnownWord(keys);
+    // A Korean shift key inside a word (wOrk → 쟤가) isn't an English capitalization.
+    bool known = english.isKnownWord(keys) && !any(drop(keys, 1), [](char16_t c) {
+        return isUpperCase(c) && DubeolsikLayout::isKoreanShiftKey(c);
+    });
+    bool rareEnglish = known && english.level(keys).value_or(0) > EnglishModel::EXTRA_LEVEL;
     if (known) {
-        // Short dictionary words collide with real Korean (go=해, so=내, do=애),
-        // so they get a weaker boost and leave room for context to decide.
         double floor = keys.size() >= 4 ? -1.4 : keys.size() == 3 ? -2.0 : -2.6;
-        // to, so, go, do: everyday English just above a one-syllable Korean word (새, 내,
-        // 해, 애), so they stay English unless the previous word was Korean.
-        if (keys.size() == 2 && english.isCommonWord(keys)) floor = koreanKnownFloorShort + 0.1;
-        if (english.level(keys).value_or(0) > EnglishModel::EXTRA_LEVEL) floor -= rareWordFloorPenalty;
-        // Capitalized (The, To): a sentence starting, not ㅆ쏟 or 쌔 typed with Shift.
-        if (isUpperCase(keys[0]) && all(drop(keys, 1), isLowerCase)) floor = std::max(floor, -1.4);
+        if (keys.size() == 2 && english.level(keys).value_or(99) <= 10) floor = koreanKnownFloorShort + 0.1;
+        if (rareEnglish) floor -= rareWordFloorPenalty;
         e = std::max(e, floor);
     }
-    if (any(keys, [](char16_t c) { return !isLetter(c); })) e -= 3; // "ra-men", "kan'i" aren't English
+    if (!known && any(keys, [](char16_t c) { return !isLetter(c); })) e -= 3;
 
+    std::optional<Language> previous, earlier;
+    if (context.previousLanguage) previous = sentenceLanguage(*context.previousLanguage);
+    if (context.earlierLanguage) earlier = sentenceLanguage(*context.earlierLanguage);
+    bool inKoreanContext = previous == Language::KOREAN || earlier == Language::KOREAN || context.nudge == Language::KOREAN;
     auto k = korean->score(keys, context.partial);
+    bool shiftedSingleSyllable = !known && keys.size() >= 3 && e < -2.8
+        && isUpperCase(keys.front()) && DubeolsikLayout::isKoreanShiftKey(keys.front())
+        && all(drop(keys, 1), isLowerCase) && k && k->composition.strayJamo().empty()
+        && k->composition.syllables().size() == 1 && korean->knowsSyllable(k->composition.syllables()[0]);
     bool knownKorean = false;
     if (k && k->composition.strayJamo().empty()) {
         auto text = k->composition.text();
-        knownKorean = korean->isKnownWord(text)
-            || (!known && (korean->isVocabularyWord(text) || korean->isRareVocabularyWord(text) || korean->isKnownStem(text)));
+        knownKorean = korean->isKnownWord(text) || shiftedSingleSyllable
+            || (k->composition.syllables().size() == 1 && korean->isOneSyllableNoun(text)
+                && (inKoreanContext || (!known && keys.size() >= 3)))
+            || (!known && (korean->isVocabularyWord(text) || korean->isKnownStem(text)));
     }
-    if (k && knownKorean) {
-        double floor = k->composition.syllables().size() >= 2 ? koreanKnownFloorLong : koreanKnownFloorShort;
+    bool onlyRareKorean = !knownKorean && !known && k && k->composition.strayJamo().empty()
+        && korean->isRareVocabularyWord(k->composition.text());
+    // The/To keep their capitalized English floor; Eh also spells the known Korean 또.
+    if (known && !keys.empty() && isUpperCase(keys.front()) && all(drop(keys, 1), isLowerCase) && !knownKorean) {
+        e = std::max(e, -1.4);
+    }
+    bool vocabAgainstRareEnglish = false;
+    if (!knownKorean && k && k->composition.strayJamo().empty()) {
+        auto text = k->composition.text();
+        if (korean->isVocabularyWord(text)) {
+            vocabAgainstRareEnglish = rareEnglish || (inKoreanContext && known
+                && english.level(keys).value_or(0) >= EnglishModel::EXTRA_LEVEL && korean->vocabularyCount(text) >= 50);
+        } else {
+            vocabAgainstRareEnglish = inKoreanContext && rareEnglish && k->composition.syllables().size() >= 2
+                && korean->hasAttestedBigram(text);
+        }
+    }
+    if (k) {
+        double floor = -std::numeric_limits<double>::infinity();
+        if (knownKorean) {
+            floor = k->composition.syllables().size() >= 2 ? koreanKnownFloorLong
+                : !known && keys.size() >= 3 ? -1.65 : koreanKnownFloorShort;
+        } else if (onlyRareKorean) {
+            floor = -2.2;
+        } else if (vocabAgainstRareEnglish) {
+            floor = (k->composition.syllables().size() >= 2 ? koreanKnownFloorLong : koreanKnownFloorShort)
+                - (rareEnglish ? rareWordFloorPenalty + 0.1 : 0.1);
+        }
         k->averageLogProbability = std::max(k->averageLogProbability, floor);
     }
-    // A dictionary English word may already be complete, and so are chat jamo (ㅜㅜ): score
-    // the Japanese reading as finished too, so the preview shows what Space will commit
-    // ("to" stays to, not と; nn shows ㅜㅜ, not ん that Space turned into ㅜㅜ). So is a
-    // doubled consonant with nothing after its っ (ff, ww): no Japanese word is only っ, so
-    // it isn't one on its way (ff showed っf and went in as ff); って (tte) still is.
+
+    bool inJapaneseContext = previous == Language::JAPANESE || earlier == Language::JAPANESE || context.nudge == Language::JAPANESE;
     bool chat = k && k->composition.isChat();
-    bool sokuonFirst = RomajiComposer::compose(keys, true).isOnlySokuon();
-    // A capital is never romaji: Japanese IMEs type ⇧ letters as themselves (⇧O is O, not お).
+    auto romajiLower = lowercase(keys);
+    bool allSameLetter = keys.size() >= 3 && all(romajiLower, [&](char16_t c) { return c == romajiLower.front(); });
+    bool skipJapanese = (!context.partial && keys.size() == 1)
+        || (!inJapaneseContext && (romajiLower == u"yi" || romajiLower == u"wu" || allSameLetter));
     bool capital = any(keys, isUpperCase);
-    auto j = japanese && !capital ? japanese->score(keys, context.partial && !known && !chat && !sokuonFirst) : std::nullopt;
-    // English words inside a Japanese phrase (googlede…) score as segmented Japanese,
-    // not as kana with stray letters.
-    auto segmented = j && j->composition.strayLetters > 0 && segmenter ? segmenter->scoredSegments(keys) : std::nullopt;
-    // REA: the capitals inside an English word that leads into Japanese (iPhonedetesuto is
-    // iPhone + でてすと) keep the phrase Japanese; a capital still never becomes kana.
+    std::optional<JapaneseModel::Score> j;
+    if (japanese && !skipJapanese && !capital && JapaneseModel::canScoreKeys(keys)) {
+        if (context.partial && !known && !chat) {
+            auto partialComposition = RomajiComposer::compose(keys, true);
+            j = partialComposition.isOnlySokuon() ? japanese->score(keys, false)
+                : japanese->score(partialComposition, int(keys.size()), true);
+        } else {
+            j = japanese->score(keys, false);
+            if (j && j->composition.isOnlySokuon()) j.reset();
+        }
+    }
+    // At least 3 kana are required here; githubで belongs to the particle splitter.
+    std::optional<JapaneseSegmenter::Scored> segmented;
+    if (j && j->composition.strayLetters > 0 && segmenter) {
+        auto candidate = segmenter->scoredSegments(keys);
+        if (candidate) {
+            size_t kanaCount = 0;
+            for (auto& segment : candidate->segments) {
+                if (auto kana = std::get_if<JapaneseSegmenter::Japanese>(&segment)) kanaCount += kana->kana.size();
+            }
+            if (kanaCount >= 3) segmented = candidate;
+        }
+    }
+    // Capitals inside the embedded English word keep the whole phrase eligible.
     if (!j && capital && segmenter) {
         auto s = segmenter->scoredSegments(keys);
         if (s && std::all_of(s->segments.begin(), s->segments.end(), [](auto& segment) {
@@ -163,25 +220,65 @@ Decision HeuristicEngine::decide(const std::u16string& keys, const DecisionConte
     }
     std::optional<double> japaneseScore;
     if (j) japaneseScore = std::max(j->averageLogProbability, segmented ? segmented->score / double(keys.size()) : -std::numeric_limits<double>::infinity());
-    else if (segmented) japaneseScore = segmented->score / double(keys.size()); // REA: the segmented reading alone
+    else if (segmented) japaneseScore = segmented->score / double(keys.size());
 
+    bool knownJapaneseWord = false;
+    if (inJapaneseContext && j && japanese && keys.size() >= 3 && j->composition.strayLetters == 0) {
+        auto finished = context.partial && !j->composition.pending.empty() ? RomajiComposer::compose(keys) : j->composition;
+        if (finished.isClean()) {
+            int level = known ? english.level(keys).value_or(0) : std::numeric_limits<int>::max();
+            if (level > EnglishModel::EXTRA_LEVEL) knownJapaneseWord = japanese->isKnownWord(finished.text);
+            else if (level > 10) knownJapaneseWord = japanese->isCommonWord(finished.text);
+        }
+    }
+
+    auto isJapaneseClause = [](const std::u16string& kana) {
+        return kana.ends_with(u"て") || kana.ends_with(u"で") || kana.ends_with(u"ば") || kana.starts_with(u"で");
+    };
     std::vector<std::pair<Language, double>> scores;
     scores.push_back({Language::ENGLISH, e});
     if (k) scores.push_back({Language::KOREAN, k->averageLogProbability + koreanOffset});
-    if (japaneseScore) scores.push_back({Language::JAPANESE, *japaneseScore + japaneseOffset});
-    std::optional<Language> previous;
-    if (context.previousLanguage) previous = sentenceLanguage(*context.previousLanguage);
+    if (japaneseScore) {
+        double ja = *japaneseScore + japaneseOffset;
+        if (knownJapaneseWord) ja = std::max(ja, keys.size() >= 4 ? japaneseKnownFloorLong : japaneseKnownFloorShort);
+        scores.push_back({Language::JAPANESE, ja});
+    }
     auto i = std::find_if(scores.begin(), scores.end(), [&](auto& s) { return previous && s.first == *previous; });
     if (previous && i != scores.end()) {
         double bias = *previous == Language::JAPANESE ? japaneseContextBias : contextBias;
-        const std::pair<Language, bool> knownIn[] = {{Language::ENGLISH, known}, {Language::KOREAN, knownKorean}, {Language::JAPANESE, false}};
-        bool knownInPrevious = false, knownElsewhere = false;
-        for (auto [l, isKnown] : knownIn) {
-            if (l == *previous) knownInPrevious = isKnown;
-            else if (isKnown) knownElsewhere = true;
+        bool knownEnglish = known && ((!knownKorean && !vocabAgainstRareEnglish && !knownJapaneseWord) || !rareEnglish);
+        bool knownJapanese = knownJapaneseWord;
+        if (!knownJapaneseWord && !known && j && j->composition.strayLetters == 0) {
+            auto finished = context.partial ? japanese->score(keys, false) : j;
+            if (finished && finished->composition.isClean()) {
+                if (finished->composition.kanaCount >= japanesePhraseKana
+                    && finished->averageLogProbability >= (keys.size() >= 6 ? -3.85 : japanesePhraseScore)) {
+                    knownJapanese = true;
+                } else if (keys.size() >= 6 && finished->composition.kanaCount == 3) {
+                    knownJapanese = finished->averageLogProbability >= -2.15
+                        || (finished->averageLogProbability >= -2.75 && isJapaneseClause(finished->composition.text));
+                }
+            }
         }
-        if (!knownInPrevious && knownElsewhere) bias *= switchBiasFactor;
-        i->second += bias;
+        const std::pair<Language, bool> knownIn[] = {{Language::ENGLISH, knownEnglish}, {Language::KOREAN, knownKorean}, {Language::JAPANESE, knownJapanese}};
+        auto switchingLanguage = [&](Language language) {
+            bool knownHere = false, knownElsewhere = false;
+            for (auto [l, isKnown] : knownIn) {
+                if (l == language) knownHere = isKnown;
+                else if (isKnown) knownElsewhere = true;
+            }
+            return !knownHere && knownElsewhere;
+        };
+        if (switchingLanguage(*previous)) bias *= switchBiasFactor;
+        auto earlierIndex = std::find_if(scores.begin(), scores.end(), [&](auto& s) { return earlier && s.first == *earlier; });
+        if (earlier && earlier != previous && earlierIndex != scores.end()) {
+            double earlierBias = (*earlier == Language::JAPANESE ? japaneseContextBias : contextBias) * 0.5;
+            if (switchingLanguage(*earlier)) earlierBias *= switchBiasFactor;
+            i->second += bias * 0.25;
+            earlierIndex->second += earlierBias;
+        } else {
+            i->second += bias;
+        }
     }
     if (context.nudge && *context.nudge != Language::MIXED) {
         auto n = std::find_if(scores.begin(), scores.end(), [&](auto& s) { return s.first == *context.nudge; });
@@ -189,12 +286,28 @@ Decision HeuristicEngine::decide(const std::u16string& keys, const DecisionConte
     }
     std::stable_sort(scores.begin(), scores.end(), [](auto& a, auto& b) { return a.second > b.second; });
 
-    // A dictionary English word only becomes kana on a clear win, unless we're already in Japanese
-    // text or the user corrected it to Japanese once (where "same", "sake", "kite" are Japanese words).
+    bool coreEnglishInJapanese = inJapaneseContext && known && english.level(keys).value_or(99) <= 10
+        && !(k && k->composition.strayJamo().empty());
+    std::optional<double> shortRomajiInOtherLanguage;
+    if (!inJapaneseContext && previous && previous != Language::JAPANESE && j) {
+        auto finished = context.partial && !j->composition.pending.empty() ? RomajiComposer::compose(keys) : j->composition;
+        if (finished.isClean() && finished.kanaCount <= 3 && !(japanese && japanese->isCommonWord(finished.text))) {
+            bool clause = false;
+            if (keys.size() >= 6 && finished.kanaCount == 3) {
+                auto finishedScore = context.partial ? japanese->score(keys, false) : j;
+                double raw = finishedScore ? finishedScore->averageLogProbability : -std::numeric_limits<double>::infinity();
+                clause = raw >= -2.15 || isJapaneseClause(finished.text);
+            }
+            if (!clause) shortRomajiInOtherLanguage = previous == Language::ENGLISH ? 1.0 : 0.25;
+        }
+    }
     auto englishIndex = std::find_if(scores.begin(), scores.end(), [](auto& s) { return s.first == Language::ENGLISH; }) - scores.begin();
-    if (known && scores[0].first == Language::JAPANESE && previous != Language::JAPANESE && context.nudge != Language::JAPANESE &&
-        englishIndex < long(scores.size()) && scores[0].second - scores[englishIndex].second < englishWordProtection) {
-        std::swap(scores[0], scores[englishIndex]);
+    if (scores[0].first == Language::JAPANESE && englishIndex < long(scores.size())) {
+        double gap = scores[0].second - scores[englishIndex].second;
+        if ((coreEnglishInJapanese && gap < 0.6) || (known && !inJapaneseContext && gap < englishWordProtection)
+            || (shortRomajiInOtherLanguage && gap < *shortRomajiInOtherLanguage)) {
+            std::swap(scores[0], scores[englishIndex]);
+        }
     }
 
     auto [language, best] = scores[0];

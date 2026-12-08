@@ -104,6 +104,17 @@ std::optional<JapaneseSegmenter::Scored> JapaneseSegmenter::search(const std::u1
                     // A one-kana span must be a particle (googleで), not a leftover (would + ん).
                     if (!composed.isClean() || composed.text.empty() ||
                         !(composed.text.size() >= 2 || particles().count(composed.text))) continue;
+                    // Embedded English needs grammatical boundaries, not arbitrary pieces of a compound.
+                    static const auto beforeEnglishEndings = words(u"から まで より って しい ない は が を に で と も の へ や か お ご");
+                    static const auto afterEnglishStarts = words(u"から まで より って なら らし は が を に で と も の へ や か ね よ だ し す さ せ");
+                    if (q < positions.size() - 1) {
+                        bool validBefore = std::any_of(beforeEnglishEndings.begin(), beforeEnglishEndings.end(),
+                            [&](const auto& ending) { return composed.text.ends_with(ending); })
+                            || (composed.text.size() >= 3 && composed.text.ends_with(u"い") && japanese.isKnownWord(composed.text));
+                        if (!validBefore) continue;
+                    }
+                    if (from > 0 && !std::any_of(afterEnglishStarts.begin(), afterEnglishStarts.end(),
+                        [&](const auto& start) { return composed.text.starts_with(start); })) continue;
                     // Each span scores as Japanese on its own (start/end markers included).
                     offer(int(q), std::min(3, kana + int(composed.text.size())), used,
                           japanese.logProbability(composed.text, false), Japanese{piece, composed.text});

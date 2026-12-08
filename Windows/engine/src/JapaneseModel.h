@@ -27,6 +27,7 @@ public:
         RomajiComposer::Result composition;
     };
 
+    static constexpr int COMMON_WORD_COUNT = 135;
     static constexpr double STRAY_LETTER_LOG_P = -13.0;
     static constexpr double PENDING_LOG_P = -3.5;
 
@@ -43,6 +44,10 @@ public:
     double logProbability(const std::u16string& kana, bool partial) const;
 
     std::optional<Score> score(const std::u16string& keys, bool partial = false) const;
+    Score score(const RomajiComposer::Result& composition, int keyCount, bool partial = false) const;
+    static bool canScoreKeys(const std::u16string& keys);
+    bool isKnownWord(const std::u16string& kana) const;
+    bool isCommonWord(const std::u16string& kana) const;
 
 private:
     /** Counts by key, sorted for binary search: an IME can't spare hash maps of 100k+ entries. */
@@ -62,6 +67,7 @@ private:
     float total = 0;
     float vocabulary = 0;
 
+    static const std::unordered_map<std::u16string, int>& corpusWords();
     JapaneseModel() = default;
     /** Interpolated trigram probability of [c] after [a] [b] (code points). */
     double probability(int a, int b, int c) const;

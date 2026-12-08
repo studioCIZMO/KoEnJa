@@ -57,12 +57,14 @@ const JapaneseModel* JapaneseModel::shared() {
 // Float arithmetic throughout, as in Kotlin; the build turns off FMA contraction so the
 // products round the same way.
 double JapaneseModel::probability(int a, int b, int c) const {
+    if (a == START && ((b == u'ん' && c != END) || (b == u'を' && c == u'ん'))) return 1e-6;
     float p1 = (orZero(unigrams[key(c)]) + 1) / (total + vocabulary);
     float bc = bigramContexts[key(b)];
     float p2 = std::isnan(bc) ? 0.0f : orZero(bigrams[key(b, c)]) / bc;
     float tc = trigramContexts[key(a, b)];
     float p3 = std::isnan(tc) ? 0.0f : orZero(trigrams[key(a, b, c)]) / tc;
-    return double(0.6f * p3 + 0.3f * p2 + 0.1f * p1);
+    if (p3 == 0.0f && p2 == 0.0f) return double(0.01f * p1);
+    return double(0.65f * p3 + 0.27f * p2 + 0.08f * p1);
 }
 
 double JapaneseModel::logProbability(const std::u16string& kana, bool partial) const {
@@ -75,14 +77,42 @@ double JapaneseModel::logProbability(const std::u16string& kana, bool partial) c
 }
 
 std::optional<JapaneseModel::Score> JapaneseModel::score(const std::u16string& keys, bool partial) const {
-    if (keys.empty() || !all(keys, [](char16_t c) { return isAscii(c) && (isLetter(c) || inPhraseSymbols().count(c)); })) return std::nullopt;
-    auto composition = RomajiComposer::compose(keys, partial);
+    if (!canScoreKeys(keys)) return std::nullopt;
+    return score(RomajiComposer::compose(keys, partial), int(keys.size()), partial);
+}
+
+bool JapaneseModel::canScoreKeys(const std::u16string& keys) {
+    return !keys.empty() && all(keys, [](char16_t c) { return isAscii(c) && (isLetter(c) || inPhraseSymbols().count(c)); });
+}
+
+JapaneseModel::Score JapaneseModel::score(const RomajiComposer::Result& composition, int keyCount, bool partial) const {
     auto kana = filter(dropLast(composition.text, composition.pending.size()),
                        [](char16_t c) { return !isAscii(c) && !RomajiComposer::punctuation().count(c); });
     double total = logProbability(kana, partial);
     total += composition.strayLetters * STRAY_LETTER_LOG_P;
     if (!composition.pending.empty()) total += PENDING_LOG_P;
-    return Score{total / double(keys.size()), composition};
+    return Score{total / double(keyCount), composition};
+}
+
+const std::unordered_map<std::u16string, int>& JapaneseModel::corpusWords() {
+    static const auto counts = [] {
+        std::unordered_map<std::u16string, int> words;
+        if (auto lines = Resources::lines("japanese_words.txt")) {
+            for (auto& line : *lines) {
+                auto tab = line.find(u'\t');
+                if (tab == std::u16string::npos || line.find(u'\t', tab + 1) != std::u16string::npos) continue;
+                if (auto count = toInt(line.substr(tab + 1))) words[line.substr(0, tab)] = *count;
+            }
+        }
+        return words;
+    }();
+    return counts;
+}
+
+bool JapaneseModel::isKnownWord(const std::u16string& kana) const { return corpusWords().count(kana) != 0; }
+bool JapaneseModel::isCommonWord(const std::u16string& kana) const {
+    auto it = corpusWords().find(kana);
+    return it != corpusWords().end() && it->second >= COMMON_WORD_COUNT;
 }
 
 std::optional<JapaneseModel> JapaneseModel::load(const std::string& name) {

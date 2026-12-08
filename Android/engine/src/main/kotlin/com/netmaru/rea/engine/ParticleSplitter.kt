@@ -51,6 +51,8 @@ class ParticleSplitter(
         var agreement: Double = 0.7,
         /** Per key, the least a Korean word (or a word with a particle) scores. */
         var koreanWordFloor: Double = -1.4,
+        /** Penalize stray jamo mixed with syllables, allowing ssh로 and zsh의 to split. */
+        var brokenKorean: Double = 2.0,
         /** Added per key to the kana reading's score, as [HeuristicEngine.japaneseOffset]. */
         var japaneseOffset: Double = 1.4,
         /** How far (per key) the split has to lead the best whole-token reading. */
@@ -73,11 +75,11 @@ class ParticleSplitter(
 
     /** The best split of [keys], if it beats reading the whole token as one language.
      *  Japanese particles only with [japaneseOn]. */
-    fun split(keys: String, japaneseOn: Boolean): Split? =
-        scored(keys, japaneseOn)?.takeIf { it.lead >= weights.margin }?.split
+    fun split(keys: String, japaneseOn: Boolean, previousLanguage: Language? = null): Split? =
+        scored(keys, japaneseOn, previousLanguage)?.takeIf { it.lead >= weights.margin }?.split
 
     /** The best split and how far it leads the best whole-token reading (for tuning). */
-    fun scored(keys: String, japaneseOn: Boolean): Scored? {
+    fun scored(keys: String, japaneseOn: Boolean, previousLanguage: Language? = null): Scored? {
         val n = keys.length
         if (n < 3 || english.isKnownWord(keys)) return null
         var best: Split? = null
@@ -85,8 +87,16 @@ class ParticleSplitter(
         // An acronym before the particle, in capitals Shift held on would explain too (RNA까지 as
         // RNARkwl, 꿈까지): the keys aren't read as Korean throughout.
         var acronymFront = false
+        val nameParticles = if (previousLanguage == Language.KOREAN) koreanContextNameParticles else afterNameParticles
         fun offer(split: Split, front: String, particle: Double, korean: String? = null) {
-            val w = frontScore(front) ?: return
+            if (korean == "야") {
+                // 야 needs a vowel-final acronym or everyday vowel-ending word; otherwise
+                // names such as chandi and mardi would split.
+                val vowelFront = if (isAcronym(front)) MixedWord.finalSoundOfAcronym(front) == MixedWord.Companion.FinalSound.VOWEL
+                    else english.isCommonWord(front) && front.lastOrNull()?.lowercaseChar()?.let { it in "aeiouyw" } == true
+                if (!vowelFront) return
+            }
+            val w = frontScore(front, asName = korean in nameParticles, forKoreanParticle = korean != null) ?: return
             var particle = particle
             if (korean != null && w == weights.acronym &&
                 MixedWord.particleAgrees(korean, MixedWord.finalSoundOfAcronym(front)) == true) {
@@ -114,11 +124,23 @@ class ParticleSplitter(
                       if (tail.text in coreJapanese) weights.coreParticle else weights.otherParticle)
             }
         }
-        val (w, word) = englishThenKoreanWord(keys)
+        val wholeRomaji = RomajiComposer.compose(keys)
+        val wholeHangul = HangulComposer.compose(keys)
+        val (w, word) = englishThenKoreanWord(keys, wholeRomaji, wholeHangul)
         if (best == null && word == null) return null
-        val k = if (acronymFront) Double.NEGATIVE_INFINITY else koreanScore(keys)
+        val k = if (acronymFront) Double.NEGATIVE_INFINITY else koreanScore(keys, wholeHangul)
         val e = english.averageLogProbability(keys) - weights.unknownWord / n
-        val j = if (japaneseOn) japaneseScore(keys) else Double.NEGATIVE_INFINITY
+        val enFront = (best as? Split.Japanese)?.english
+        val commonLongEnglishFront = if (enFront != null && enFront.length >= 5 && english.isCommonWord(enFront)) {
+            val frontKana = RomajiComposer.compose(enFront.lowercase())
+            !frontKana.isClean || japanese?.isKnownWord(frontKana.text) != true
+        } else false
+        val rawJa = if (japaneseOn && !commonLongEnglishFront) rawJapaneseScore(keys, wholeRomaji) else null
+        val j = if (rawJa != null) {
+            val heuristicPicksJa = wholeRomaji.isClean &&
+                (rawJa + 0.5 >= english.averageLogProbability(keys) || keys.firstOrNull()?.isUpperCase() == true)
+            rawJa + if (heuristicPicksJa) weights.japaneseOffset else 0.5
+        } else Double.NEGATIVE_INFINITY
         val whole = maxOf(k, e, j)
         // English + Korean word is a split too, and the particle split has to beat it, but not by
         // `margin`, which is for splitting at all (funeral로 over funer + 미로).
@@ -139,11 +161,14 @@ class ParticleSplitter(
      *  TV광고) switch language at `switchCost`, as a particle does; an ordinary word and a Korean
      *  word (hello월드) are rarer and pay `wordSwitchCost`, so a name that spells like English
      *  stays whole (cartman isn't car스무). */
-    fun englishThenKoreanWord(keys: String): Pair<Double, Pair<MixedWord, Double>?> {
+    fun englishThenKoreanWord(keys: String, wholeRomaji: RomajiComposer.Result? = null,
+                             wholeHangul: HangulComposer.Result? = null): Pair<Double, Pair<MixedWord, Double>?> {
         val englishOnlyCapital = DubeolsikLayout.hasEnglishOnlyCapital(keys)
         // Clean romaji (hasansowo, はさんそを) is Japanese, and keys that read as Korean throughout
         // are Korean, unless a capital no lingering Shift explains says otherwise (ThkT is 쐈).
-        val mayStand = !RomajiComposer.compose(keys).isClean && (englishOnlyCapital || !readsAsKorean(keys))
+        val romajiClean = (wholeRomaji ?: RomajiComposer.compose(keys)).isClean
+        val wholeKorean = wholeHangul?.let(::readsAsKorean) ?: readsAsKorean(keys)
+        val mayStand = !romajiClean && (englishOnlyCapital || !wholeKorean)
         var best = Double.NEGATIVE_INFINITY
         var split: Pair<MixedWord, Double>? = null
         for (start in 2 until keys.length - 1) {
@@ -153,13 +178,13 @@ class ParticleSplitter(
             val composed = HangulComposer.compose(back) ?: continue
             if (composed.strayJamo.isNotEmpty() || composed.syllables.size < 2 || composed.text in MixedWord.suffixes) continue
             val knownKorean = isKoreanWordOrWordWithParticle(composed.text)
-            if (!(knownKorean || readsAsKorean(back))) continue
+            if (!(knownKorean || readsAsKorean(composed))) continue
             val (w, capitals) = frontReading(front) ?: continue
-            val k = koreanScore(back) * back.length
-            best = max(best, (w + k - weights.switchCost) / keys.length)
-            if (!mayStand || (capitals && !mayStandAsWord(front, englishOnlyCapital, knownKorean))) continue
+            val k = koreanScore(back, composed) * back.length
             val cost = if (capitals) weights.switchCost else weights.wordSwitchCost
             val score = (w + k - cost) / keys.length
+            best = max(best, score)
+            if (!mayStand || (capitals && !mayStandAsWord(front, englishOnlyCapital, knownKorean))) continue
             if (split == null || score > split.second) split = MixedWord(front, back, composed.text) to score
         }
         return best to split
@@ -196,15 +221,20 @@ class ParticleSplitter(
     /** Whole Hangul made of syllables people use. */
     fun readsAsKorean(keys: String): Boolean {
         val composed = HangulComposer.compose(keys) ?: return false
+        return readsAsKorean(composed)
+    }
+
+    fun readsAsKorean(composed: HangulComposer.Result): Boolean {
         if (composed.strayJamo.isNotEmpty()) return false
         return composed.syllables.all { korean.syllableLogProbability(it) > KoreanModel.UNKNOWN_SYLLABLE_LOG_P }
     }
 
     /** The front as English (log-probability of the word); null when it can't be one. */
-    fun frontScore(front: String): Double? = frontReading(front)?.first
+    fun frontScore(front: String, asName: Boolean = false, forKoreanParticle: Boolean = false): Double? =
+        frontReading(front, asName, forKoreanParticle)?.first
 
     /** [frontScore], and whether the front is an acronym or a name typed with its capitals. */
-    fun frontReading(front: String): Pair<Double, Boolean>? {
+    fun frontReading(front: String, asName: Boolean = false, forKoreanParticle: Boolean = false): Pair<Double, Boolean>? {
         if (front.length < 2 || !front.all { it.isAsciiLetter }) return null
         // Capitals that are all shifted jamo in keys that spell clean Hangul are Korean typed
         // with shift (akffkRod: 말라깽, tkrlRns: 사기꾼), not an acronym or a name. So are capitals
@@ -213,13 +243,24 @@ class ParticleSplitter(
         // (RNA, not 꿈), and so is one whose syllables nobody writes (TOEIC, not 썌땿).
         val composed = HangulComposer.compose(front)
         val held = DubeolsikLayout.capitalRunsStartOnShiftKeys(front) && (composed?.syllables?.size ?: 0) >= 2
-            && readsAsKorean(front)
+            && composed?.let(::readsAsKorean) == true
         val korean = (held || front.all { !it.isUpperCase() || DubeolsikLayout.isKoreanShiftKey(it) })
             && composed?.strayJamo?.isEmpty() == true
         // A listed acronym is one at any length (WYSIWYG, FORTRAN), not only of 2 to 6 capitals.
         if (!korean && (isAcronym(front) || front in EnglishModel.acronyms)) return weights.acronym to true
         // A name scores lower the rarer its last part: macOS + 문서에서, not macOSans (Sans) + 서에서.
         if (!korean) nameLevel(front)?.let { return weights.name - weights.perLevel * max(0, it - 10) to true }
+        // Two-letter consonant acronyms and TitleCase names may precede Korean particles
+        // when their own keys do not compose to clean Hangul.
+        if (front.length == 2) {
+            if (!forKoreanParticle || korean) return null
+            val spelling = english.averageLogProbability(front) * 2
+            if (front.all { it.isLowerCase() } && front.none { it in "aeiou" } &&
+                front.uppercase() in EnglishModel.acronyms) return spelling - weights.unknownWord to false
+            if (asName && front.first().isUpperCase() && front.drop(1).all { it.isLowerCase() } &&
+                front.lowercase().none { it in "aeiou" }) return spelling - weights.unknownWord to false
+            return null
+        }
         // Lowercase (or a capital at the start: a name, or the start of a sentence) needs
         // 3 letters: so + が, me + で are Japanese.
         if (front.length < 3) return null
@@ -228,7 +269,8 @@ class ParticleSplitter(
         if (level != null && level <= EnglishModel.KNOWN_LEVEL) {
             return max(spelling, weights.knownBase - weights.perLevel * level) to false
         }
-        return spelling - weights.unknownWord - weights.unknownFront to false
+        val name = asName && front.first().isUpperCase() && front.drop(1).all { it.isLowerCase() }
+        return spelling - weights.unknownWord - (if (name) 0.0 else weights.unknownFront) to false
     }
 
     /** GitHub, VSCode, iPhone, macOS: a capital inside, and the part from the last capital a
@@ -252,12 +294,16 @@ class ParticleSplitter(
 
     /** The whole token as Korean, per key. A capital with no shifted jamo (the S of Slack)
      *  can't be Korean. */
-    fun koreanScore(keys: String): Double {
-        if (SplittingEngine.hasEnglishOnlyCapital(keys)) return Double.NEGATIVE_INFINITY
-        val score = korean.score(keys) ?: return Double.NEGATIVE_INFINITY
-        val composition = score.composition
-        if (composition.strayJamo.isEmpty() && isKoreanWordOrWordWithParticle(composition.text)) {
+    fun koreanScore(keys: String): Double = koreanScore(keys, HangulComposer.compose(keys))
+
+    fun koreanScore(keys: String, composed: HangulComposer.Result?): Double {
+        if (SplittingEngine.hasEnglishOnlyCapital(keys) || composed == null || keys.isEmpty()) return Double.NEGATIVE_INFINITY
+        val score = korean.score(composed, keys.length)
+        if (composed.strayJamo.isEmpty() && isKoreanWordOrWordWithParticle(composed.text, allowOneSyllableNoun = true)) {
             return max(score.averageLogProbability, weights.koreanWordFloor)
+        }
+        if (composed.strayJamo.isNotEmpty() && composed.syllables.isNotEmpty()) {
+            return score.averageLogProbability - weights.brokenKorean / keys.length
         }
         return score.averageLogProbability
     }
@@ -271,14 +317,21 @@ class ParticleSplitter(
         return score.averageLogProbability + weights.japaneseOffset
     }
 
-    /** 핸들, 소문은, 행하는: a word of the wider vocabulary, or one with a particle or ending in
-     *  the form the word's last syllable takes (씨를, not 씨이 or 씨을). */
-    fun isKoreanWordOrWordWithParticle(hangul: String): Boolean {
-        if (korean.isVocabularyWord(hangul)) return true
+    fun rawJapaneseScore(keys: String, composed: RomajiComposer.Result): Double? {
+        if (keys.drop(1).any { it.isUpperCase() } || !JapaneseModel.canScoreKeys(keys)) return null
+        return japanese?.score(composed, keys.length, partial = false)?.averageLogProbability
+    }
+
+    /** A vocabulary word or attested noun with a particle agreeing with its final sound. */
+    fun isKoreanWordOrWordWithParticle(hangul: String, allowOneSyllableNoun: Boolean = false): Boolean {
+        if (korean.isVocabularyWord(hangul) || korean.isKnownWord(hangul) ||
+            (allowOneSyllableNoun && korean.isOneSyllableNoun(hangul))) return true
         return hangul.length > 1 && (1 until hangul.length).any { cut ->
+            val stem = hangul.substring(0, cut)
             val particle = hangul.substring(cut)
-            korean.isVocabularyWord(hangul.substring(0, cut)) && particle in MixedWord.suffixes
-                && MixedWord.finalSound(hangul[cut - 1])?.let { MixedWord.particleAgrees(particle, it) } != false
+            val validStemAndParticle = ((korean.isVocabularyWord(stem) || korean.isKnownWord(stem)) && particle in MixedWord.suffixes)
+                || (allowOneSyllableNoun && stem.length == 1 && korean.isOneSyllableNoun(stem) && particle in oneSyllableNounParticles)
+            validStemAndParticle && MixedWord.finalSound(hangul[cut - 1])?.let { MixedWord.particleAgrees(particle, it) } != false
         }
     }
 
@@ -287,6 +340,10 @@ class ParticleSplitter(
         val coreJapanese = setOf("で", "に", "を", "は", "が", "の", "と", "も")
         /** Particles that follow a noun most of the time: they score `coreParticle`. */
         val coreKorean = words("에 에서 에게 을 를 은 는 이 가 도 로 으로 와 과 의 만 까지 부터 랑 이랑 한테 처럼 보다").toHashSet()
+
+        val afterNameParticles = coreKorean - setOf("도", "나", "이")
+        val koreanContextNameParticles = coreKorean + setOf("나", "이나")
+        private val oneSyllableNounParticles = coreKorean - setOf("처럼", "보다", "까지", "부터", "한테")
 
         /** API, UI, PR: 2 to 6 capitals. */
         fun isAcronym(front: String) = front.length in 2..6 && front.all { it.isUpperCase() }

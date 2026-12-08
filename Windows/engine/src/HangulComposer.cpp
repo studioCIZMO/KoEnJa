@@ -33,9 +33,16 @@ bool Result::endsWithPendingConsonant() const {
 }
 
 bool Result::isChat() const {
-    return units.size() >= 2 && std::all_of(units.begin(), units.end(), [](auto& u) {
+    if (units.size() < 2) return false;
+    if (!isSebeolsik() && units.size() == 2 && !units[0].isSyllable && !units[1].isSyllable &&
+        (units[0].character == u'ㄱ' || units[0].character == u'ㅈ') && units[1].character == u'ㅅ') return true;
+    if (!std::all_of(units.begin(), units.end(), [](auto& u) {
         return !u.isSyllable && contains(KoreanModel::CHAT_JAMO, u.character);
-    }) && (!isSebeolsik() || std::all_of(units.begin(), units.end(), [&](auto& u) { return u.character == units[0].character; }));
+    })) return false;
+    if (std::all_of(units.begin(), units.end(), [&](auto& u) { return u.character == units[0].character; })) return true;
+    if (isSebeolsik()) return false;
+    return std::all_of(units.begin(), units.end(), [](auto& u) { return u.character == u'ㅋ' || u.character == u'ㅎ'; }) ||
+           std::all_of(units.begin(), units.end(), [](auto& u) { return u.character == u'ㅠ' || u.character == u'ㅜ'; });
 }
 
 bool Result::isJamoAbbreviation() const {

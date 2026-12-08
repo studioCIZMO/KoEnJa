@@ -83,11 +83,12 @@ class GoldenTest {
         assertEquals(expected.size, passed, "golden mismatches")
     }
 
-    /** Previews as SeamtypeCore shows them (ko-ja-en): an English word's first letters stay letters. */
+    /** Swift 0.6.5 previews (ko-ja-en): short prefixes stay Latin below 0.99 confidence.
+     *  The updated kana model puts standalone u above that threshold, so it briefly shows う. */
     @Test
-    fun shortPrefixesStayLetters() {
+    fun shortPrefixesMatchSwift() {
         val cases = mapOf(
-            "up" to "u → up",
+            "up" to "う → up",
             "table" to "t → ta → tab → tabl → table",
             "chairs" to "c → ch → cha → ちゃい → chair → chairs",
             "watashi" to "w → わ → わt → わた → わたs → わたsh → わたし",

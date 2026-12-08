@@ -27,7 +27,9 @@ enum class Language {
      *  be forced into its language when nothing reads cleanly. [splits]: whether the engine
      *  splits the keys (x에, hello월드 as well as github에); left out, the particle split decides. */
     fun next(keys: String, japanese: Boolean = false, splits: Boolean? = null): Language {
-        val available = listOf(ENGLISH, MIXED, KOREAN, JAPANESE).filter {
+        val order = if (japanese && RomajiComposer.isArrowAlone(keys)) listOf(JAPANESE, KOREAN, ENGLISH, MIXED)
+            else listOf(ENGLISH, MIXED, KOREAN, JAPANESE)
+        val available = order.filter {
             when (it) {
                 ENGLISH -> true
                 MIXED -> splits ?: (MixedWord.split(keys) != null)
@@ -59,6 +61,8 @@ data class DecisionContext(
     val nudge: Language? = null,
     /** The app typed into, for the user's dictionary entries limited to apps. */
     val app: String? = null,
+    /** Surrounding sentence language when the preceding word is an embedded foreign word. */
+    val earlierLanguage: Language? = null,
 )
 
 data class Decision(
@@ -128,6 +132,12 @@ class HeuristicEngine(
      *  stay English. */
     var koreanKnownFloorLong = -1.4
     var koreanKnownFloorShort = -2.0
+    /** Japanese vocabulary floors, applied in Japanese context on the post-offset scale. */
+    var japaneseKnownFloorLong = -1.4
+    var japaneseKnownFloorShort = -2.0
+    /** A sufficiently long, likely kana phrase can switch away from an English sentence. */
+    var japanesePhraseKana = 4
+    var japanesePhraseScore = -3.0
     /** How far Japanese must lead before a known English word is turned into kana
      *  outside Japanese text. */
     var englishWordProtection = 1.0
@@ -138,95 +148,171 @@ class HeuristicEngine(
     val segmenter: JapaneseSegmenter? = japanese?.let { JapaneseSegmenter(english, it) }
 
     override fun decide(keys: String, context: DecisionContext): Decision {
-        // A number is a number.
         if (keys.isNotEmpty() && keys.all { it.isDigit() }) return Decision(Language.ENGLISH, 0.99, keys, "a number")
-        // Shift on a key that has no shifted jamo (e.g. "Hello", "API") is only ever English,
-        // unless it lingers from a Korean shift key onto the next key (djEJs 어떤, dPFmf 예를) or
-        // is held from one over whole Hangul (RKFRMAgkek 깔끔하다): then the scores decide.
         if (DubeolsikLayout.hasEnglishOnlyCapital(keys)) {
             return Decision(Language.ENGLISH, 0.99, keys, "uppercase outside QWERTOP")
         }
-        // Held Shift reads as Korean over whole Hangul only. A consonant left over is the next
-        // syllable on its way while typing (깔끔ㅎ of 깔끔하다), but a word that ends on one was
-        // English: Colemak's GMTs (쓸ㅇ), WYSIWYGs.
         if (!context.partial && DubeolsikLayout.hasHeldOverCapital(keys) &&
             HangulComposer.compose(keys)?.endsWithPendingConsonant == true) {
             return Decision(Language.ENGLISH, 0.99, keys, "held Shift over a stray consonant")
         }
+        if (japanese != null && RomajiComposer.isArrowAlone(keys)) {
+            return Decision(Language.JAPANESE, 0.99, RomajiComposer.compose(keys).text, "a z arrow", Language.KOREAN)
+        }
 
         var e = english.averageLogProbability(keys.filter { it.isLetter() })
-        // Also while typing: the preview must show what Space/Return will commit.
-        val known = english.isKnownWord(keys)
+        // A Korean shift key inside a word (wOrk → 쟤가) isn't an English capitalization.
+        val known = english.isKnownWord(keys) && !keys.drop(1).any { it.isUpperCase() && DubeolsikLayout.isKoreanShiftKey(it) }
+        val rareEnglish = known && (english.level(keys) ?: 0) > EnglishModel.EXTRA_LEVEL
         if (known) {
-            // Short dictionary words collide with real Korean (go=해, so=내, do=애),
-            // so they get a weaker boost and leave room for context to decide.
             var floor = if (keys.length >= 4) -1.4 else if (keys.length == 3) -2.0 else -2.6
-            // to, so, go, do: everyday English just above a one-syllable Korean word (새, 내,
-            // 해, 애), so they stay English unless the previous word was Korean.
-            if (keys.length == 2 && english.isCommonWord(keys)) floor = koreanKnownFloorShort + 0.1
-            if ((english.level(keys) ?: 0) > EnglishModel.EXTRA_LEVEL) floor -= rareWordFloorPenalty
-            // Capitalized (The, To): a sentence starting, not ㅆ쏟 or 쌔 typed with Shift.
-            if (keys[0].isUpperCase() && keys.drop(1).all { it.isLowerCase() }) floor = max(floor, -1.4)
+            if (keys.length == 2 && (english.level(keys) ?: 99) <= 10) floor = koreanKnownFloorShort + 0.1
+            if (rareEnglish) floor -= rareWordFloorPenalty
             e = max(e, floor)
         }
-        if (keys.any { !it.isLetter() }) e -= 3 // "ra-men", "kan'i" aren't English
+        if (!known && keys.any { !it.isLetter() }) e -= 3
 
+        val inKoreanContext = context.previousLanguage?.sentenceLanguage == Language.KOREAN ||
+            context.earlierLanguage?.sentenceLanguage == Language.KOREAN || context.nudge == Language.KOREAN
         var k = korean.score(keys, context.partial)
+        val shiftedSingleSyllable = !known && keys.length >= 3 && e < -2.8 &&
+            keys.firstOrNull()?.let { it.isUpperCase() && DubeolsikLayout.isKoreanShiftKey(it) } == true &&
+            keys.drop(1).all { it.isLowerCase() } && k?.let {
+                it.composition.strayJamo.isEmpty() && it.composition.syllables.size == 1 &&
+                    korean.knowsSyllable(it.composition.syllables[0])
+            } == true
         val knownKorean = k?.let {
             val text = it.composition.text
-            it.composition.strayJamo.isEmpty() && (korean.isKnownWord(text)
-                || (!known && (korean.isVocabularyWord(text) || korean.isRareVocabularyWord(text) || korean.isKnownStem(text))))
+            if (it.composition.strayJamo.isNotEmpty()) false
+            else if (korean.isKnownWord(text) || shiftedSingleSyllable) true
+            else if (it.composition.syllables.size == 1 && korean.isOneSyllableNoun(text) &&
+                (inKoreanContext || (!known && keys.length >= 3))) true
+            else !known && (korean.isVocabularyWord(text) || korean.isKnownStem(text))
         } ?: false
-        if (k != null && knownKorean) {
-            val floor = if (k.composition.syllables.size >= 2) koreanKnownFloorLong else koreanKnownFloorShort
-            k = KoreanModel.Score(max(k.averageLogProbability, floor), k.composition)
+        val onlyRareKorean = !knownKorean && !known && k?.let {
+            it.composition.strayJamo.isEmpty() && korean.isRareVocabularyWord(it.composition.text)
+        } == true
+        // The/To keep their capitalized English floor; Eh also spells the known Korean 또.
+        if (known && keys.firstOrNull()?.isUpperCase() == true && keys.drop(1).all { it.isLowerCase() } && !knownKorean) {
+            e = max(e, -1.4)
         }
-        // A dictionary English word may already be complete, and so are chat jamo (ㅜㅜ): score
-        // the Japanese reading as finished too, so the preview shows what Space will commit
-        // ("to" stays to, not と; nn shows ㅜㅜ, not ん that Space turned into ㅜㅜ). So is a
-        // doubled consonant with nothing after its っ (ff, ww): no Japanese word is only っ, so
-        // it isn't one on its way (ff showed っf and went in as ff); って (tte) still is.
+        val vocabAgainstRareEnglish = !knownKorean && k?.let {
+            val text = it.composition.text
+            if (it.composition.strayJamo.isNotEmpty()) false
+            else if (korean.isVocabularyWord(text)) {
+                rareEnglish || (inKoreanContext && known && (english.level(keys) ?: 0) >= EnglishModel.EXTRA_LEVEL &&
+                    korean.vocabularyCount(text) >= 50)
+            } else inKoreanContext && rareEnglish && it.composition.syllables.size >= 2 && korean.hasAttestedBigram(text)
+        } == true
+        k = k?.let { score ->
+            val floor = when {
+                knownKorean -> if (score.composition.syllables.size >= 2) koreanKnownFloorLong
+                    else if (!known && keys.length >= 3) -1.65 else koreanKnownFloorShort
+                onlyRareKorean -> -2.2
+                vocabAgainstRareEnglish -> (if (score.composition.syllables.size >= 2) koreanKnownFloorLong else koreanKnownFloorShort) -
+                    (if (rareEnglish) rareWordFloorPenalty + 0.1 else 0.1)
+                else -> Double.NEGATIVE_INFINITY
+            }
+            KoreanModel.Score(max(score.averageLogProbability, floor), score.composition)
+        }
+
+        val inJapaneseContext = context.previousLanguage?.sentenceLanguage == Language.JAPANESE ||
+            context.earlierLanguage?.sentenceLanguage == Language.JAPANESE || context.nudge == Language.JAPANESE
         val chat = k?.composition?.isChat == true
-        val sokuonFirst = RomajiComposer.compose(keys, partial = true).isOnlySokuon
-        // A capital is never romaji: Japanese IMEs type ⇧ letters as themselves (⇧O is O, not お).
-        val j = if (keys.any { it.isUpperCase() }) null
-            else japanese?.score(keys, context.partial && !known && !chat && !sokuonFirst)
-        // English words inside a Japanese phrase (googlede…) score as segmented Japanese,
-        // not as kana with stray letters.
-        var segmented = if (j != null && j.composition.strayLetters > 0) segmenter?.scoredSegments(keys) else null
-        // REA: the capitals inside an English word that leads into Japanese (iPhonedetesuto is
-        // iPhone + でてすと) keep the phrase Japanese; a capital still never becomes kana.
+        val romajiLower = keys.lowercase(Locale.ROOT)
+        val skipJapanese = (!context.partial && keys.length == 1) ||
+            (!inJapaneseContext && (romajiLower == "yi" || romajiLower == "wu" || isAllSameLetter(keys)))
+        val j: JapaneseModel.Score? = if (japanese != null && !skipJapanese && !keys.any { it.isUpperCase() } && JapaneseModel.canScoreKeys(keys)) {
+            if (context.partial && !known && !chat) {
+                val partialComposition = RomajiComposer.compose(keys, partial = true)
+                if (partialComposition.isOnlySokuon) japanese.score(keys, partial = false)
+                else japanese.score(partialComposition, keys.length, partial = true)
+            } else {
+                japanese.score(keys, partial = false)?.takeUnless { it.composition.isOnlySokuon }
+            }
+        } else null
+        // A segmented Japanese reading must contain 3+ kana; githubで belongs to the splitter.
+        var segmented = if (j != null && j.composition.strayLetters > 0) {
+            segmenter?.scoredSegments(keys)?.takeIf { segmentedKanaCount(it.segments) >= 3 }
+        } else null
         if (j == null && keys.any { it.isUpperCase() }) {
             segmenter?.scoredSegments(keys)?.let { s ->
                 if (s.segments.all { it !is JapaneseSegmenter.Segment.Japanese || !it.keys.any(Char::isUpperCase) }) segmented = s
             }
         }
         val japaneseScore = j?.let { max(it.averageLogProbability, segmented?.let { s -> s.score / keys.length } ?: Double.NEGATIVE_INFINITY) }
-            ?: segmented?.let { it.score / keys.length } // REA: the segmented reading alone
+            ?: segmented?.let { it.score / keys.length }
+        val knownJapaneseWord = if (inJapaneseContext && j != null && japanese != null && keys.length >= 3 && j.composition.strayLetters == 0) {
+            val finished = if (context.partial && j.composition.pending.isNotEmpty()) RomajiComposer.compose(keys) else j.composition
+            if (finished.isClean) {
+                val level = if (known) english.level(keys) ?: 0 else Int.MAX_VALUE
+                when {
+                    level > EnglishModel.EXTRA_LEVEL -> japanese.isKnownWord(finished.text)
+                    level > 10 -> japanese.isCommonWord(finished.text)
+                    else -> false
+                }
+            } else false
+        } else false
 
         val languages = ArrayList<Language>(3)
         val values = ArrayList<Double>(3)
         languages.add(Language.ENGLISH); values.add(e)
         if (k != null) { languages.add(Language.KOREAN); values.add(k.averageLogProbability + koreanOffset) }
-        if (japaneseScore != null) { languages.add(Language.JAPANESE); values.add(japaneseScore + japaneseOffset) }
+        if (japaneseScore != null) {
+            var ja = japaneseScore + japaneseOffset
+            if (knownJapaneseWord) ja = max(ja, if (keys.length >= 4) japaneseKnownFloorLong else japaneseKnownFloorShort)
+            languages.add(Language.JAPANESE); values.add(ja)
+        }
         val previous = context.previousLanguage?.sentenceLanguage
         val i = languages.indexOf(previous)
         if (previous != null && i >= 0) {
             var bias = if (previous == Language.JAPANESE) japaneseContextBias else contextBias
-            val knownIn = mapOf(Language.ENGLISH to known, Language.KOREAN to knownKorean, Language.JAPANESE to false)
+            val knownEnglish = known && ((!knownKorean && !vocabAgainstRareEnglish && !knownJapaneseWord) || !rareEnglish)
+            val knownJapanese = if (knownJapaneseWord) true else if (!known && j != null && j.composition.strayLetters == 0) {
+                val finished = if (context.partial) japanese?.score(keys, partial = false) else j
+                finished?.let {
+                    if (!it.composition.isClean) false
+                    else if (it.composition.kanaCount >= japanesePhraseKana &&
+                        it.averageLogProbability >= (if (keys.length >= 6) -3.85 else japanesePhraseScore)) true
+                    else if (keys.length >= 6 && it.composition.kanaCount == 3) {
+                        it.averageLogProbability >= -2.15 || (it.averageLogProbability >= -2.75 && isJapaneseClause(it.composition.text))
+                    } else false
+                } ?: false
+            } else false
+            val knownIn = mapOf(Language.ENGLISH to knownEnglish, Language.KOREAN to knownKorean, Language.JAPANESE to knownJapanese)
             if (knownIn[previous] == false && knownIn.any { it.key != previous && it.value }) bias *= switchBiasFactor
-            values[i] += bias
+            val earlier = context.earlierLanguage?.sentenceLanguage
+            val earlierIndex = languages.indexOf(earlier)
+            if (earlier != null && earlier != previous && earlierIndex >= 0) {
+                var earlierBias = (if (earlier == Language.JAPANESE) japaneseContextBias else contextBias) * 0.5
+                if (knownIn[earlier] == false && knownIn.any { it.key != earlier && it.value }) earlierBias *= switchBiasFactor
+                values[i] += bias * 0.25
+                values[earlierIndex] += earlierBias
+            } else values[i] += bias
         }
         val nudge = context.nudge
         if (nudge != null && nudge != Language.MIXED) languages.indexOf(nudge).takeIf { it >= 0 }?.let { values[it] += correctionBias }
         val scores = languages.indices.map { languages[it] to values[it] }.sortedByDescending { it.second }.toMutableList()
 
-        // A dictionary English word only becomes kana on a clear win, unless we're already
-        // in Japanese text or the user corrected it to Japanese once (where "same", "sake", "kite" are Japanese words).
+        val coreEnglishInJapanese = inJapaneseContext && known && (english.level(keys) ?: 99) <= 10 && k?.composition?.strayJamo?.isEmpty() != true
+        val shortRomajiInOtherLanguage: Double? = run {
+            if (inJapaneseContext || previous == null || previous == Language.JAPANESE || j == null) return@run null
+            val finished = if (context.partial && j.composition.pending.isNotEmpty()) RomajiComposer.compose(keys) else j.composition
+            if (!finished.isClean || finished.kanaCount > 3) return@run null
+            if (japanese?.isCommonWord(finished.text) == true) return@run null
+            if (keys.length >= 6 && finished.kanaCount == 3) {
+                val raw = (if (context.partial) japanese?.score(keys, partial = false) else j)?.averageLogProbability ?: Double.NEGATIVE_INFINITY
+                if (raw >= -2.15 || isJapaneseClause(finished.text)) return@run null
+            }
+            if (previous == Language.ENGLISH) 1.0 else 0.25
+        }
         val englishIndex = scores.indexOfFirst { it.first == Language.ENGLISH }
-        if (known && scores[0].first == Language.JAPANESE && previous != Language.JAPANESE && context.nudge != Language.JAPANESE &&
-            englishIndex >= 0 && scores[0].second - scores[englishIndex].second < englishWordProtection) {
-            scores[0] = scores[englishIndex].also { scores[englishIndex] = scores[0] }
+        if (scores[0].first == Language.JAPANESE && englishIndex >= 0) {
+            val gap = scores[0].second - scores[englishIndex].second
+            if ((coreEnglishInJapanese && gap < 0.6) || (known && !inJapaneseContext && gap < englishWordProtection) ||
+                (shortRomajiInOtherLanguage != null && gap < shortRomajiInOtherLanguage)) {
+                scores[0] = scores[englishIndex].also { scores[englishIndex] = scores[0] }
+            }
         }
 
         val (language, best) = scores[0]
@@ -243,6 +329,15 @@ class HeuristicEngine(
                         detail + (if (known) " (dict)" else "") + String.format(Locale.ROOT, " margin=%+.2f", margin),
                         runnerUp?.first)
     }
+
+    private fun isAllSameLetter(keys: String): Boolean = keys.length >= 3 &&
+        keys.lowercase(Locale.ROOT).let { lower -> lower.all { it == lower[0] } }
+
+    private fun segmentedKanaCount(segments: List<JapaneseSegmenter.Segment>): Int =
+        segments.sumOf { if (it is JapaneseSegmenter.Segment.Japanese) it.kana.length else 0 }
+
+    private fun isJapaneseClause(kana: String): Boolean =
+        kana.endsWith("て") || kana.endsWith("で") || kana.endsWith("ば") || kana.startsWith("で")
 }
 
 /** Swift's raw value: the name used in explanations and the learning file. */

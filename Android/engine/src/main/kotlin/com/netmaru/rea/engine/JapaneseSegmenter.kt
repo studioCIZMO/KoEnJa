@@ -113,6 +113,14 @@ class JapaneseSegmenter(val english: EnglishModel, val japanese: JapaneseModel) 
                         // A one-kana span must be a particle (googleで), not a leftover (would + ん).
                         if (!composed.isClean || composed.text.isEmpty() ||
                             !(composed.text.length >= 2 || composed.text in particles)) continue
+                        // Japanese spans next to English need grammatical boundaries, so compounds
+                        // such as attaboy and douchebag are not carved up.
+                        if (q < positions.size - 1) {
+                            val validBefore = beforeEnglishEndings.any(composed.text::endsWith)
+                                || (composed.text.length >= 3 && composed.text.endsWith("い") && japanese.isKnownWord(composed.text))
+                            if (!validBefore) continue
+                        }
+                        if (from > 0 && !afterEnglishStarts.any(composed.text::startsWith)) continue
                         // Each span scores as Japanese on its own (start/end markers included).
                         offer(q, min(3, kana + composed.text.length), used,
                               japanese.logProbability(composed.text, partial = false),
@@ -188,6 +196,14 @@ class JapaneseSegmenter(val english: EnglishModel, val japanese: JapaneseModel) 
         /** Case particles that may follow an English noun on their own: githubで, slackから.
          *  Not ね/よ/か/や/へ/って: names end in them far more often (jayne, rebecka, claudette). */
         val trailingParticles = setOf("で", "に", "を", "は", "が", "の", "と", "も", "から", "まで", "より")
+
+        private val beforeEnglishEndings = listOf(
+            "から", "まで", "より", "って", "しい", "ない", "は", "が", "を", "に", "で", "と", "も", "の", "へ", "や", "か", "お", "ご",
+        )
+        private val afterEnglishStarts = listOf(
+            "から", "まで", "より", "って", "なら", "らし", "は", "が", "を", "に", "で", "と", "も", "の", "へ", "や", "か", "ね", "よ",
+            "だ", "し", "す", "さ", "せ",
+        )
 
         /** The final reading of romaji keys: kana, with English words kept when a segmenter finds them. */
         fun reading(keys: String, segmenter: JapaneseSegmenter?): String =

@@ -11,7 +11,7 @@ data class MixedWord(val english: String, val koreanKeys: String, val korean: St
         /** Particles and endings that commonly attach directly to a (loan)word. */
         val suffixes: Set<String> = words("""
             에 에서 에게 에는 에서는 에도 에서도 의 을 를 은 는 이 가 도 로 으로 와 과 랑 이랑 하고 한테 까지 부터 만 보다
-            처럼 이나 나 이야 야 이에요 예요 이다 입니다 인데 이라 이라고 라고 으로는 로는 으로도 로도 이고 이지 이랑은
+            처럼 이나 나 이야 야 이에요 예요 이다 입니다 인데 이라 이라고 라고 으로는 로는 으로도 로도 이고 이지 이랑은 면 이면
             했어 했다 했어요 했는데 했고 했지 했음 해서 해야 하는 하면 하고 하기 하게 하다 해 해요 합니다 할 한 함 하자 해줘 해봐
             됐어 됐다 된 되는 되면 돼 돼요 됩니다 같은 같아 적 적인 적으로 스럽게 같이 들 들이 들을 들은 에요 이요 를요 을요
             같은건 같은거 같은게 같은걸 같은데 같다 같네 같아서 같은지 같고 같아요 인가 인지 인데요 인건 인게 인거
@@ -24,7 +24,7 @@ data class MixedWord(val english: String, val koreanKeys: String, val korean: St
             "을" to "를", "은" to "는", "이" to "가", "과" to "와", "이랑" to "랑", "이랑은" to "랑은",
             "으로" to "로", "으로는" to "로는", "으로도" to "로도", "으론" to "론", "으로서" to "로서",
             "이나" to "나", "이야" to "야", "이라" to "라", "이라고" to "라고", "이라는" to "라는", "이란" to "란",
-            "이에요" to "예요",
+            "이에요" to "예요", "이면" to "면",
         )
 
         /** Whether [particle] is the form that follows a word ending as [final] describes:
@@ -121,7 +121,10 @@ class SplittingEngine(
         // English word + particle, Korean (github에) or with Japanese on Japanese (githubで),
         // when that reading beats the whole token in one language. Before English + Korean
         // word: beautywo is beauty + を, not beau + 쇼재.
-        when (val split = particles.split(keys, japaneseOn = japanese != null)) {
+        val splitContext = if (context.previousLanguage?.sentenceLanguage == Language.KOREAN ||
+            context.earlierLanguage?.sentenceLanguage == Language.KOREAN) Language.KOREAN
+            else context.previousLanguage?.sentenceLanguage
+        when (val split = particles.split(keys, japaneseOn = japanese != null, previousLanguage = splitContext)) {
             is ParticleSplitter.Split.Korean -> return Decision(Language.MIXED, CONFIDENCE, split.mixed.text,
                                                                 "split ${split.mixed.english}+${split.mixed.korean}")
             is ParticleSplitter.Split.Japanese -> return Decision(Language.JAPANESE, CONFIDENCE, split.english + split.particle,
@@ -148,7 +151,8 @@ class SplittingEngine(
         // front that is also romaji (pa-tigakita, ra-men) doesn't.
         val segments = keys.split('0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '-', '_').filter(String::isNotEmpty)
         if (base.language == Language.JAPANESE && RomajiComposer.compose(keys).strayLetters == 0 &&
-            !(segments.firstOrNull()?.let { it.length >= 3 && english.isKnownWord(it) } ?: false) &&
+            (context.previousLanguage?.sentenceLanguage == Language.JAPANESE ||
+                !(segments.firstOrNull()?.let { it.length >= 3 && english.isKnownWord(it) } ?: false)) &&
             !segments.all(english::isKnownWord)) return base
 
         val pieces = ArrayList<Pair<StringBuilder, Boolean>>() // text, letters

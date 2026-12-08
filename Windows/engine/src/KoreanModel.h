@@ -1,6 +1,8 @@
 #pragma once
 
+#include <cstdint>
 #include <optional>
+#include <unordered_map>
 #include <string>
 #include <vector>
 
@@ -26,6 +28,7 @@ public:
     static constexpr double TIER2_LOG_P = -6.5;
     static constexpr double TIER3_LOG_P = -8.0;
     static constexpr double UNKNOWN_SYLLABLE_LOG_P = -11.0;
+    static constexpr double UNATTESTED_SYLLABLE_LOG_P = -14.5;
     static constexpr double STRAY_JAMO_LOG_P = -13.0;
     /** Typing the first consonant of the next syllable is normal mid-word. */
     static constexpr double PENDING_CONSONANT_LOG_P = -3.5;
@@ -54,6 +57,9 @@ public:
     /** A noun the lists only have with a case particle (혜택 from 혜택을, 혜택으로): they
      *  count words with their particles, so a bare noun can be missing from both. */
     bool isKnownStem(const std::u16string& hangul) const;
+    int vocabularyCount(const std::u16string& hangul) const;
+    bool isOneSyllableNoun(const std::u16string& hangul) const;
+    bool hasAttestedBigram(const std::u16string& hangul) const;
 
     /** Where `korean_vocabulary.txt` stops being the vocabulary: the old 50k list's last count. */
     static constexpr int COMMON_COUNT = 10;
@@ -73,13 +79,18 @@ public:
 
     /** [partial]: the token is still being typed, so a trailing lone consonant is expected rather than penalized. */
     std::optional<Score> score(const std::u16string& keys, bool partial = false) const;
+    /** Split scoring keeps the calibrated unigram scale. */
+    Score score(const HangulComposer::Result& composition, int keyCount) const;
 
 private:
     static constexpr int SYLLABLES = 11172;
     /** Log-probability per syllable (index: syllable − 가), NaN where neither source has it. */
     std::vector<double> tiers;
 
-    double logProbability(const HangulComposer::Result& composition, bool partial) const;
+    std::unordered_map<uint32_t, int> bigrams;
+    bool hasAttestedOpenStem(char16_t syllable) const;
+    double scoringSyllableLogProbability(char16_t syllable) const;
+    double logProbability(const HangulComposer::Result& composition, bool partial, bool useBigrams) const;
 };
 
 } // namespace rea
