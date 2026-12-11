@@ -413,6 +413,15 @@ final class KeyboardTests: XCTestCase {
         XCTAssertNil(PersonalFixes.fix(for: "rlfk"))
         PersonalFixes.remove(wrong: "rlfk")
         XCTAssertTrue(PersonalFixes.load().isEmpty)
+        PersonalFixes.clearVetoes()
+        XCTAssertFalse(PersonalFixes.isVetoed(wrong: "auo", fix: "auto"))
+        PersonalFixes.veto(wrong: "auo", fix: "auto")
+        XCTAssertTrue(PersonalFixes.isVetoed(wrong: "auo", fix: "auto"))
+        XCTAssertFalse(PersonalFixes.isVetoed(wrong: "auo", fix: "audio"), "only the exact pair")
+        PersonalFixes.veto(wrong: "auo", fix: "auto") // a repeat doesn't duplicate
+        XCTAssertEqual(PersonalFixes.loadVetoes().filter { $0 == "auo\tauto" }.count, 1)
+        PersonalFixes.clearVetoes()
+        XCTAssertTrue(PersonalFixes.loadVetoes().isEmpty)
     }
 
     func testControllerDropsKeysOffScreen() {
@@ -469,7 +478,8 @@ final class KeyboardTests: XCTestCase {
     func testVetoLogsAfterUndoingAFix() {
         SlipLog.clear()
         PersonalFixes.save([(wrong: "teh", right: "the", count: 3)]) // seed a deterministic fix
-        defer { SlipLog.clear(); PersonalFixes.save([]) }
+        PersonalFixes.clearVetoes()
+        defer { SlipLog.clear(); PersonalFixes.save([]); PersonalFixes.clearVetoes() }
         let keyboard = KeyboardViewController()
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 237))
         window.rootViewController = keyboard
@@ -482,6 +492,12 @@ final class KeyboardTests: XCTestCase {
         guard SlipLog.read().contains("FIX teh → the") else { return }
         keyboard.tap("⌫")
         XCTAssertTrue(SlipLog.read().contains("VETO teh → the"), "a delete right after the fix is a veto")
+        XCTAssertTrue(PersonalFixes.isVetoed(wrong: "teh", fix: "the"), "the veto is remembered")
+        // Type the same word again: the vetoed fix no longer fires.
+        SlipLog.clear()
+        for k in "teh" { keyboard.tap(String(k)) }
+        keyboard.tap("space")
+        XCTAssertFalse(SlipLog.read().contains("FIX teh → the"), "a vetoed fix is not applied again")
         window.rootViewController = nil
     }
 

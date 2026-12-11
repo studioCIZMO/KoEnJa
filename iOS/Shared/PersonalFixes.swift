@@ -5,10 +5,12 @@ import Foundation
 /// pair wrong→right. From the third time, the right form is the fix Space puts in and the bar
 /// shows first, as a learned autocorrection (two could be a change of mind: cat → car). Keys (2-set for Korean), not text, so the fix
 /// follows the language. In the App Group ("personalFixes": lines wrong TAB right TAB count).
-/// ponytail: unlearning is only the app's list; add a veto (the wrong form committed as is, or
-/// the fix taken back right after) when field logs show pairs that should not have stuck.
+/// A fix taken back the moment it landed (⌫ right after) is vetoed: autocorrect() and the bar
+/// stop offering that exact word→fix. Keyed by the applied text, so it covers a learned personal
+/// fix and a built-in autocorrect alike. In the App Group ("vetoedFixes": lines wrong TAB fix).
 enum PersonalFixes {
     static let key = "personalFixes", minCount = 3, maxPairs = 500
+    static let vetoKey = "vetoedFixes", maxVetoes = 300
 
     static func load() -> [(wrong: String, right: String, count: Int)] {
         (LanguagePreferences.defaults?.string(forKey: key) ?? "").split(separator: "\n").compactMap { line in
@@ -41,6 +43,25 @@ enum PersonalFixes {
     }
 
     static func remove(wrong: String) { save(load().filter { $0.wrong != wrong }) }
+
+    static func loadVetoes() -> [String] {
+        (LanguagePreferences.defaults?.string(forKey: vetoKey) ?? "").split(separator: "\n").map(String.init)
+    }
+
+    /// The person undid word→fix the instant it was applied: don't offer it again.
+    /// ponytail: one veto suppresses the exact pair for good (record() does not clear it); to bring
+    /// it back, clear the keyboard's data. Add app-side list management if it proves too sticky.
+    static func veto(wrong: String, fix: String) {
+        let k = "\(wrong)\t\(fix)"
+        var list = loadVetoes().filter { $0 != k }
+        list.append(k)
+        if list.count > maxVetoes { list.removeFirst(list.count - maxVetoes) }
+        LanguagePreferences.defaults?.set(list.joined(separator: "\n"), forKey: vetoKey)
+    }
+
+    static func isVetoed(wrong: String, fix: String) -> Bool { loadVetoes().contains("\(wrong)\t\(fix)") }
+
+    static func clearVetoes() { LanguagePreferences.defaults?.removeObject(forKey: vetoKey) }
 
     /// Whether going from the longest form typed to the committed one is a correction: both at
     /// least 3 keys, neither a prefix of the other (typing on, or an overshoot taken back), and

@@ -26,7 +26,8 @@ final class KeyboardViewController: UIInputViewController {
     private var secondSymbols = false
     /// The word fix the keyboard just made (autocorrect, personal fix, or a text replacement): a ⌫
     /// as the very next key undoes it, logged VETO so the field data shows which fixes were unwanted.
-    private var pendingCorrection: (word: String, fix: String)?
+    /// `suppress` marks the ones we stop offering when vetoed (not a text replacement the person set up).
+    private var pendingCorrection: (word: String, fix: String, suppress: Bool)?
     private weak var numbersKey: UIButton?
     /// The shift key, which becomes the #+=/123 page switch while in 123 mode.
     private weak var shiftKey: UIButton?
@@ -587,7 +588,12 @@ final class KeyboardViewController: UIInputViewController {
             updateSymbolKeys()
             return
         case "⌫":
-            if let c = correctionBefore, !sensitive { SlipLog.write("VETO \(c.word) → \(c.fix)") }
+            // Only a veto if the fix is still the text right before the cursor (not a ⌫ after the
+            // cursor was moved away): the field data stays clean and we don't suppress a live fix.
+            if let c = correctionBefore, !sensitive, justCorrected(c.fix) {
+                if c.suppress { PersonalFixes.veto(wrong: c.word, fix: c.fix) }
+                SlipLog.write("VETO \(c.word) → \(c.fix)")
+            }
             key = .delete
         case "한あA": key = .cycle // always a switch key, unlike Esc (AppPolicy.standardSwitchKeys)
         case "space":
@@ -718,6 +724,14 @@ final class KeyboardViewController: UIInputViewController {
     /// Keys after a word that correct it, as the system keyboard does.
     private static let wordEnds: Set<String> = [".", ",", "?", "!"]
 
+    /// The fix is still right before the cursor (perhaps with the space or punctuation that triggered
+    /// it), so this ⌫ is undoing it — not a delete somewhere the cursor was later moved to.
+    private func justCorrected(_ fix: String) -> Bool {
+        var ctx = textDocumentProxy.documentContextBeforeInput ?? ""
+        if let last = ctx.last, last == " " || Self.wordEnds.contains(String(last)) { ctx.removeLast() }
+        return ctx.hasSuffix(fix)
+    }
+
     /// The user's lexicon (Settings › General › Keyboard › Text Replacement, and contacts' names),
     /// asked for once a launch.
     private static var lexicon: [UILexiconEntry]?
@@ -741,7 +755,7 @@ final class KeyboardViewController: UIInputViewController {
         if let entry, entry.documentText != entry.userInput {
             TraceLog.write("REPLACE \(word) → \(entry.documentText)")
             if !sensitive { SlipLog.write("PICK \(word) → \(entry.documentText)") }
-            if replaceWord(with: entry.documentText) { pendingCorrection = (word, entry.documentText) }
+            if replaceWord(with: entry.documentText) { pendingCorrection = (word, entry.documentText, false) }
             return
         }
         guard entry == nil else { return }
@@ -750,10 +764,11 @@ final class KeyboardViewController: UIInputViewController {
         let leftover = session.lastTrace?.decision.language == .japanese && word.contains(where: \.isASCII)
         // With the bar's suggestions off, the fix is looked up only here, on Space.
         let current = Self.preferences?.suggestions == false ? wordSuggestions()?.suggestions : suggestions
-        if let fix = personalFix() ?? current?.autocorrect ?? (leftover ? Suggestions.english(word: session.keys, model: heuristic.english).autocorrect : nil) {
+        if let fix = personalFix() ?? current?.autocorrect ?? (leftover ? Suggestions.english(word: session.keys, model: heuristic.english).autocorrect : nil),
+           !PersonalFixes.isVetoed(wrong: word, fix: fix) {
             TraceLog.write("AUTOCORRECT \(word) → \(fix)")
             if !sensitive { SlipLog.write("FIX \(word) → \(fix)") }
-            if replaceWord(with: fix) { pendingCorrection = (word, fix) }
+            if replaceWord(with: fix) { pendingCorrection = (word, fix, true) }
         }
     }
 
@@ -850,7 +865,8 @@ final class KeyboardViewController: UIInputViewController {
     /// The personal fix for the word being typed, as text: Korean keys composed, others as keys.
     private func personalFix() -> String? {
         guard Self.preferences?.autocorrect != false, personalFixable, let fix = PersonalFixes.fix(for: session.keys) else { return nil }
-        return session.lastTrace?.decision.language == .korean ? HangulComposer.compose(keys: fix)?.text ?? fix : fix
+        let text = session.lastTrace?.decision.language == .korean ? HangulComposer.compose(keys: fix)?.text ?? fix : fix
+        return PersonalFixes.isVetoed(wrong: client.marked, fix: text) ? nil : text
     }
 
     private func keyCenter(_ letter: Character) -> CGPoint? {
@@ -943,6 +959,8 @@ final class KeyboardViewController: UIInputViewController {
                 suggestions.autocorrect = fix
                 if !suggestions.words.contains(fix) { suggestions.words.insert(fix, at: 0) }
             }
+            // a fix they undid the instant it landed isn't pre-selected again
+            if let a = suggestions.autocorrect, PersonalFixes.isVetoed(wrong: client.marked, fix: a) { suggestions.autocorrect = nil }
             let keys = session.keys
             if found.autocorrect == nil, nearbyKeys, let language = session.lastTrace?.decision.language {
                 // a fine word, but a touch near a neighbor key: what that key would have made
