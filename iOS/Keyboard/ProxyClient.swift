@@ -22,9 +22,28 @@ final class ProxyClient: TextClient {
 
     init(proxy: UITextDocumentProxy) { self.proxy = proxy }
 
+    /// Field diagnostics (1.0.17): time spent waiting on the host app over XPC (context reads,
+    /// inserts, deletes) and how many such calls, per key. The controller resets these before a
+    /// key and logs a SLOW line when the key stalls, to tell host round-trips from engine compute.
+    /// ponytail: remove once the lag source is pinned.
+    static var xpcTime: Double = 0
+    static var xpcCalls = 0
+    /// Times one host round-trip into the per-key totals (also used by the controller's own
+    /// passToApp, so a key the session passes straight through is counted the same way).
+    @inline(__always) static func timed<T>(_ body: () -> T) -> T {
+        let t = CACurrentMediaTime()
+        defer { xpcTime += CACurrentMediaTime() - t; xpcCalls += 1 }
+        return body()
+    }
+    @inline(__always) private func xpc<T>(_ body: () -> T) -> T { Self.timed(body) }
+    private func contextBefore() -> String? { xpc { proxy.documentContextBeforeInput } }
+    private func selected() -> String? { xpc { proxy.selectedText } }
+    private func insert(_ text: String) { xpc { proxy.insertText(text) } }
+    private func deleteOne() { xpc { proxy.deleteBackward() } }
+
     /// Committed text before the cursor.
     private var committed: String {
-        let before = proxy.documentContextBeforeInput ?? ""
+        let before = contextBefore() ?? ""
         return !marked.isEmpty && before.hasSuffix(marked) ? String(before.dropLast(marked.count)) : before
     }
 
@@ -48,7 +67,7 @@ final class ProxyClient: TextClient {
         defer { TraceLog.write("  after \(context)") }
         if let range {
             deleteBack(range)
-            proxy.insertText(text)
+            insert(text)
         } else {
             replaceMarked(with: text) // the word turns into the committed text
         }
@@ -58,7 +77,7 @@ final class ProxyClient: TextClient {
     /// the session, which leaves words alone (cycle, fixes) while text is selected.
     func selectedRange() -> NSRange {
         NSRange(location: (committed as NSString).length + (marked as NSString).length,
-                length: ((proxy.selectedText ?? "") as NSString).length)
+                length: ((selected() ?? "") as NSString).length)
     }
 
     func markedRange() -> NSRange {
@@ -83,8 +102,8 @@ final class ProxyClient: TextClient {
     /// right after the same text again isn't noticed.
     func resetIfMovedAway() -> Bool {
         guard !marked.isEmpty else { return false }
-        let before = proxy.documentContextBeforeInput
-        guard proxy.selectedText?.isEmpty == false || (before.map { !$0.hasSuffix(marked) } ?? false) else { return false }
+        let before = contextBefore()
+        guard selected()?.isEmpty == false || (before.map { !$0.hasSuffix(marked) } ?? false) else { return false }
         TraceLog.write("moved away from [\(marked)] \(context)")
         marked = ""
         return true
@@ -97,18 +116,18 @@ final class ProxyClient: TextClient {
     private func replaceMarked(with text: String, typingOn: Bool = false) {
         defer { marked = "" }
         guard !marked.isEmpty else {
-            if !text.isEmpty { proxy.insertText(text) }
+            if !text.isEmpty { insert(text) }
             return
         }
-        if let before = proxy.documentContextBeforeInput, !before.hasSuffix(marked) {
+        if let before = contextBefore(), !before.hasSuffix(marked) {
             TraceLog.write("  stale marked [\(marked)] \(context)")
-            if typingOn, !text.isEmpty { proxy.insertText(text) }
+            if typingOn, !text.isEmpty { insert(text) }
             return
         }
         let same = zip(marked, text).prefix { $0 == $1 }.count
-        for _ in 0..<(marked.count - same) { proxy.deleteBackward() }
+        for _ in 0..<(marked.count - same) { deleteOne() }
         let rest = String(text.dropFirst(same))
-        if !rest.isEmpty { proxy.insertText(rest) }
+        if !rest.isEmpty { insert(rest) }
     }
 
     /// deleteBackward removes one character (grapheme) at a time.
@@ -120,6 +139,6 @@ final class ProxyClient: TextClient {
         replaceMarked(with: "")
         guard let text else { return TraceLog.write("  deleteBack \(range) NO TEXT \(context)") }
         TraceLog.write("  deleteBack \(text.count) [\(text)]")
-        for _ in 0..<max(text.count - word, 0) { proxy.deleteBackward() }
+        for _ in 0..<max(text.count - word, 0) { deleteOne() }
     }
 }

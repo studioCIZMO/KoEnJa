@@ -449,7 +449,9 @@ final class KeyboardViewController: UIInputViewController {
     /// The system keyboard's click sounds (as azooKey found them: 1104 letters, 1155 delete, 1156
     /// other keys) and a light tap, on touch-down. Sound follows the silent switch; haptics need
     /// Full Access. Both can be turned off in the app.
-    private static let haptic = UIImpactFeedbackGenerator(style: .light)
+    // ponytail: .medium at full intensity — testers found .light/0.7 weaker than other keyboards;
+    // dial the style/intensity here if it's now too strong.
+    private static let haptic = UIImpactFeedbackGenerator(style: .medium)
     private var sound = true, haptics = true
 
     private func feedback(_ title: String) {
@@ -459,7 +461,7 @@ final class KeyboardViewController: UIInputViewController {
             Task.detached { AudioServicesPlaySystemSound(id) }
         }
         if haptics, hasFullAccess {
-            Self.haptic.impactOccurred(intensity: 0.7)
+            Self.haptic.impactOccurred(intensity: 1.0)
             Self.haptic.prepare() // ready for the next key: an unprepared tap comes late
         }
     }
@@ -570,6 +572,19 @@ final class KeyboardViewController: UIInputViewController {
     // MARK: - Keys
 
     func tap(_ title: String, touch: CGPoint? = nil) {
+        // Field timing: the whole key path (touch correction, autocorrect, compose, host writes),
+        // logged to the slip log when it stalls on the main thread — only the key kind, never the
+        // character, like the rest of the log. Covers every exit, the Japanese-return one included.
+        (ProxyClient.xpcTime, ProxyClient.xpcCalls) = (0, 0)
+        let startedAt = CACurrentMediaTime()
+        defer {
+            let ms = (CACurrentMediaTime() - startedAt) * 1000
+            if ms >= Self.slowKeyMs, !sensitive {
+                let kind = title == "⌫" ? "del" : title == "space" ? "space" : title == "return" ? "return"
+                    : (title.count == 1 && (title.first?.isLetter ?? false)) ? "letter" : "key"
+                SlipLog.write(String(format: "SLOW %@ %.0fms xpc=%.0fms/%d", kind, ms, ProxyClient.xpcTime * 1000, ProxyClient.xpcCalls))
+            }
+        }
         // A new tap: the last fix is no longer "just made" (a delete catches it below before this).
         let correctionBefore = pendingCorrection
         pendingCorrection = nil
@@ -667,6 +682,10 @@ final class KeyboardViewController: UIInputViewController {
     /// one key pitch sideways or one row down with half a pitch sideways (k→m, l→m), not across.
     static let neighborReach: CGFloat = 60
 
+    /// A key that took longer than this on the main thread gets a SLOW line in the slip log, to
+    /// find where real-device lag comes from. ponytail: drop the SLOW logging once it's pinned.
+    private static let slowKeyMs = 30.0, slowBarMs = 60.0
+
     /// A key to the session (or the app), the touches following the session's keys.
     private func send(_ key: InputSession.Key, touch: CGPoint? = nil) {
         let before = touchKeys
@@ -706,15 +725,17 @@ final class KeyboardViewController: UIInputViewController {
         pendingCandidates = nil
         let start = CACurrentMediaTime()
         refreshCandidates()
-        TraceLog.write(String(format: "  bar %.1fms %d", (CACurrentMediaTime() - start) * 1000, candidateRow.arrangedSubviews.count))
+        let ms = (CACurrentMediaTime() - start) * 1000
+        TraceLog.write(String(format: "  bar %.1fms %d", ms, candidateRow.arrangedSubviews.count))
+        if ms >= Self.slowBarMs, !sensitive { SlipLog.write(String(format: "SLOW bar %.0fms %d", ms, candidateRow.arrangedSubviews.count)) }
     }
 
     /// What the app would do with a key the session didn't take.
     private func passToApp(_ key: InputSession.Key) {
         switch key {
-        case .letter(let c), .printable(let c): textDocumentProxy.insertText(String(c))
-        case .delete: textDocumentProxy.deleteBackward()
-        case .enter: textDocumentProxy.insertText("\n")
+        case .letter(let c), .printable(let c): ProxyClient.timed { textDocumentProxy.insertText(String(c)) }
+        case .delete: ProxyClient.timed { textDocumentProxy.deleteBackward() }
+        case .enter: ProxyClient.timed { textDocumentProxy.insertText("\n") }
         default: break
         }
     }
