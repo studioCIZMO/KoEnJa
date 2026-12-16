@@ -22,16 +22,19 @@ enum SlipLog {
         guard let url, let data = "\(stamp.string(from: Date())) \(line())\n".data(using: .utf8) else { return }
         do {
             let handle = try FileHandle(forWritingTo: url)
-            defer { try? handle.close() }
+            defer { try? handle.close() } // also releases the lock
+            flock(handle.fileDescriptor, LOCK_EX) // serialize append/trim with the app's clear()
             let end = try handle.seekToEnd()
             try handle.write(contentsOf: data)
             if !excluded { excludeFromBackup(url) } // a log left by 1.0.7 never had the attribute
-            // ponytail: trim by rewrite; the app clearing in the same millisecond could bring the tail back
+            // Trim in place on the same inode (not an atomic replace), so clear()'s lock on that
+            // inode holds and a clear racing in can't be undone by writing the old tail back.
             if end + UInt64(data.count) > cap, let all = try? Data(contentsOf: url) {
                 var tail = all.suffix(all.count / 2)
                 if let newline = tail.firstIndex(of: UInt8(ascii: "\n")) { tail = tail.suffix(from: newline + 1) }
-                try Data(tail).write(to: url, options: .atomic) // a new file: excluded again below
-                excludeFromBackup(url)
+                try handle.seek(toOffset: 0)
+                try handle.write(contentsOf: Data(tail))
+                try handle.truncate(atOffset: UInt64(tail.count))
             }
         } catch {
             try? data.write(to: url) // no file yet (or unwritable: then nothing is logged)
@@ -52,7 +55,19 @@ enum SlipLog {
 
     static func read() -> String { url.flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? "" }
 
-    static func clear() { url.map { try? FileManager.default.removeItem(at: $0) } }
+    /// Empties the log. Truncates the file in place under the same advisory lock write() takes, so a
+    /// clear can't race an append or a trim-rewrite and resurrect the tail; the inode (and its backup
+    /// exclusion) stays. Falls back to removeItem only if the file can't be opened for writing.
+    static func clear() {
+        guard let url else { return }
+        if let handle = try? FileHandle(forWritingTo: url) {
+            defer { try? handle.close() }
+            flock(handle.fileDescriptor, LOCK_EX)
+            try? handle.truncate(atOffset: 0)
+        } else {
+            try? FileManager.default.removeItem(at: url)
+        }
+    }
 
     /// "k→l: 12" lines from the SLIP events, most frequent first: which keys get mistyped for which.
     static func summary(_ text: String) -> [(pair: String, count: Int)] {

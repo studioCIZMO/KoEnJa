@@ -582,7 +582,7 @@ final class KeyboardViewController: UIInputViewController {
             if ms >= Self.slowKeyMs, !sensitive {
                 let kind = title == "⌫" ? "del" : title == "space" ? "space" : title == "return" ? "return"
                     : (title.count == 1 && (title.first?.isLetter ?? false)) ? "letter" : "key"
-                SlipLog.write(String(format: "SLOW %@ %.0fms xpc=%.0fms/%d", kind, ms, ProxyClient.xpcTime * 1000, ProxyClient.xpcCalls))
+                logSlow(String(format: "SLOW %@ %.0fms xpc=%.0fms/%d", kind, ms, ProxyClient.xpcTime * 1000, ProxyClient.xpcCalls), since: &Self.lastSlowKeyAt)
             }
         }
         // A new tap: the last fix is no longer "just made" (a delete catches it below before this).
@@ -685,6 +685,18 @@ final class KeyboardViewController: UIInputViewController {
     /// A key that took longer than this on the main thread gets a SLOW line in the slip log, to
     /// find where real-device lag comes from. ponytail: drop the SLOW logging once it's pinned.
     private static let slowKeyMs = 30.0, slowBarMs = 60.0
+    /// At most one SLOW line a second, so the log stays readable and 비우기 isn't instantly re-flooded
+    /// while typing; a repro of a few seconds still leaves several lines spanning the range. Key and
+    /// bar keep separate clocks: a bar line (nested in a slow space's autocorrect) must not throttle
+    /// away that key's line, which carries the total + xpc breakdown we actually want.
+    private static var lastSlowKeyAt = 0.0, lastSlowBarAt = 0.0
+    private static let slowGap = 1.0
+    private func logSlow(_ line: @autoclosure () -> String, since last: inout Double) {
+        let now = CACurrentMediaTime()
+        guard now - last >= Self.slowGap else { return }
+        last = now
+        SlipLog.write(line())
+    }
 
     /// A key to the session (or the app), the touches following the session's keys.
     private func send(_ key: InputSession.Key, touch: CGPoint? = nil) {
@@ -727,7 +739,7 @@ final class KeyboardViewController: UIInputViewController {
         refreshCandidates()
         let ms = (CACurrentMediaTime() - start) * 1000
         TraceLog.write(String(format: "  bar %.1fms %d", ms, candidateRow.arrangedSubviews.count))
-        if ms >= Self.slowBarMs, !sensitive { SlipLog.write(String(format: "SLOW bar %.0fms %d", ms, candidateRow.arrangedSubviews.count)) }
+        if ms >= Self.slowBarMs, !sensitive { logSlow(String(format: "SLOW bar %.0fms %d", ms, candidateRow.arrangedSubviews.count), since: &Self.lastSlowBarAt) }
     }
 
     /// What the app would do with a key the session didn't take.

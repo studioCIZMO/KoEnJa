@@ -2,14 +2,18 @@ import Foundation
 
 /// The corrections this person makes, learned from their own retyping: a word taken back and
 /// retyped with one or two keys different, then committed (rlfk, ⌫⌫, la, Space → rlla) is a
-/// pair wrong→right. From the third time, the right form is the fix Space puts in and the bar
-/// shows first, as a learned autocorrection (two could be a change of mind: cat → car). Keys (2-set for Korean), not text, so the fix
+/// pair wrong→right. From the second such correction the right form is the fix Space puts in and
+/// the bar shows first, as a learned autocorrection (one could be a change of mind, cat → car; a
+/// wrong learned fix is undone with ⌫ and then vetoed). Keys (2-set for Korean), not text, so the fix
 /// follows the language. In the App Group ("personalFixes": lines wrong TAB right TAB count).
 /// A fix taken back the moment it landed (⌫ right after) is vetoed: autocorrect() and the bar
 /// stop offering that exact word→fix. Keyed by the applied text, so it covers a learned personal
 /// fix and a built-in autocorrect alike. In the App Group ("vetoedFixes": lines wrong TAB fix).
 enum PersonalFixes {
-    static let key = "personalFixes", minCount = 3, maxPairs = 500
+    // minCount 2 (was 3): a repeated typo becomes an autofix one retype sooner — the slip log showed
+    // the same pairs retyped again and again before 3 ever hit. A wrong one the user undoes is vetoed
+    // (and then suppressed), so learning sooner is safe. ponytail: raise back to 3 if it over-fixes.
+    static let key = "personalFixes", minCount = 2, maxPairs = 500
     static let vetoKey = "vetoedFixes", maxVetoes = 300
 
     static func load() -> [(wrong: String, right: String, count: Int)] {
