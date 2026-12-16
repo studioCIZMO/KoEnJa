@@ -125,7 +125,7 @@ public struct KoreanModel: Sendable {
     /// A one-syllable noun attested across at least 5 distinct agreeing case particles in the
     /// lists (색, 애, 놈, 군, 샘, 캠, 딘, 션, 앤, 잭), plus common document/UI monosyllabic nouns
     /// (행, 열, 칸, 탭, 앱, 웹, 값, 항, 절, 영).
-    public func isOneSyllableNoun(_ hangul: String) -> Bool { Self.oneSyllableNouns.contains(hangul) }
+    public func isOneSyllableNoun(_ hangul: String) -> Bool { Self.lists.oneSyllableNouns.contains(hangul) }
 
     /// Where `korean_vocabulary.txt` stops being `vocabulary`: the old 50k list's last count.
     static let commonCount = 10
@@ -143,9 +143,14 @@ public struct KoreanModel: Sendable {
     // `vocabulary`, `rareVocabulary`, `vocabularyCounts`, `listSyllables` and `rareListSyllables` instead.
     // ponytail: a word off the list hashing onto one on it is a 1 in 10^14 chance per lookup.
     // Each word's count sits at its hash's index, for `vocabularyCount` (some 1 MB as UInt32s).
-    private static let lists: (vocabulary: [UInt64], counts: [UInt32], rare: [UInt64], rareCounts: [UInt32], stems: Set<String>, syllables: Set<Character>, rareSyllables: Set<Character>) = {
+    // `oneSyllableNouns` is folded in here from a `byParticles` map built on the same single pass
+    // (as the C++/Kotlin ports do), so the full word list is never kept a second time.
+    private static let lists: (vocabulary: [UInt64], counts: [UInt32], rare: [UInt64], rareCounts: [UInt32], stems: Set<String>, syllables: Set<Character>, rareSyllables: Set<Character>, oneSyllableNouns: Set<String>) = {
         // REA: one list, sized up front and sorted common-first, so it is split without regrowth.
         var entries: [(hash: UInt64, count: UInt32, rare: Bool)] = [], stems = Set<String>(), syllables = Set<Character>(), rareSyllables = Set<Character>()
+        var byParticles: [String: Set<String>] = [:]
+        let extraParticles = particles + [("로", nil)]
+        let tenseChoseong: Set<UInt32> = [1, 4, 8, 10, 13] // ㄲ, ㄸ, ㅃ, ㅆ, ㅉ (collide with 2-letter acronyms: RJ이)
         func addStems(_ word: String) {
             for (particle, final) in particles where word.hasSuffix(particle) {
                 let stem = word.dropLast(particle.count)
@@ -157,36 +162,7 @@ public struct KoreanModel: Sendable {
                 if final == nil || final == hasFinal { stems.insert(String(stem)) }
             }
         }
-        for word in corpusWords { addStems(word); syllables.formUnion(word) }
-        guard let url = Resources.koreanVocabulary, let data = try? Data(contentsOf: url, options: .alwaysMapped) else { return ([], [], [], [], stems, syllables, rareSyllables) }
-        data.withUnsafeBytes { bytes in
-            entries.reserveCapacity(bytes.reduce(0) { $1 == 10 ? $0 + 1 : $0 } + 1)
-            var start = 0
-            while start < bytes.count {
-                let end = bytes[start...].firstIndex(of: 10) ?? bytes.count
-                let line = bytes[start..<end]
-                start = end + 1
-                guard let tab = line.firstIndex(of: 9), tab > line.startIndex,
-                      let n = Int(String(decoding: line[(tab + 1)...], as: UTF8.self)) else { continue }
-                let word = String(decoding: line[..<tab], as: UTF8.self)
-                addStems(word)
-                entries.append((hash(word), UInt32(clamping: n), n < commonCount))
-                if n >= commonCount { syllables.formUnion(word) } else { rareSyllables.formUnion(word) }
-            }
-        }
-        entries.sort { $0.rare != $1.rare ? !$0.rare : $0.hash < $1.hash }
-        let split = entries.firstIndex { $0.rare } ?? entries.count
-        let vocabulary = entries[..<split], rare = entries[split...]
-        return (vocabulary.map(\.hash), vocabulary.map(\.count), rare.map(\.hash), rare.map(\.count), stems, syllables, rareSyllables)
-    }()
-
-    /// REA: a binary search of the sorted hashes.
-    private static func contains(_ sorted: [UInt64], _ word: String) -> Bool { index(sorted, word) != nil }
-    private static let oneSyllableNouns: Set<String> = {
-        var byParticles: [String: Set<String>] = [:]
-        let extraParticles = particles + [("로", nil)]
-        let tenseChoseong: Set<UInt32> = [1, 4, 8, 10, 13] // ㄲ, ㄸ, ㅃ, ㅆ, ㅉ (collide with 2-letter acronyms: RJ이)
-        for word in corpusWords.union(vocabulary).union(rareVocabulary) {
+        func addNouns(_ word: String) {
             for (particle, final) in extraParticles where word.hasSuffix(particle) && word.count == 1 + particle.count {
                 let stem = String(word.dropLast(particle.count))
                 guard let scalar = stem.unicodeScalars.first?.value, (0xAC00...0xD7A3).contains(scalar) else { continue }
@@ -200,23 +176,37 @@ public struct KoreanModel: Sendable {
                 byParticles[stem, default: []].insert(particle)
             }
         }
-        var nouns = Set(byParticles.compactMap { $0.value.count >= 5 ? $0.key : nil })
-        nouns.formUnion(["행", "열", "칸", "탭", "앱", "웹", "값", "항", "절", "영"])
-        return nouns
+        func nouns() -> Set<String> {
+            var set = Set(byParticles.compactMap { $0.value.count >= 5 ? $0.key : nil })
+            set.formUnion(["행", "열", "칸", "탭", "앱", "웹", "값", "항", "절", "영"])
+            return set
+        }
+        for word in corpusWords { addStems(word); addNouns(word); syllables.formUnion(word) }
+        guard let url = Resources.koreanVocabulary, let data = try? Data(contentsOf: url, options: .alwaysMapped) else { return ([], [], [], [], stems, syllables, rareSyllables, nouns()) }
+        data.withUnsafeBytes { bytes in
+            entries.reserveCapacity(bytes.reduce(0) { $1 == 10 ? $0 + 1 : $0 } + 1)
+            var start = 0
+            while start < bytes.count {
+                let end = bytes[start...].firstIndex(of: 10) ?? bytes.count
+                let line = bytes[start..<end]
+                start = end + 1
+                guard let tab = line.firstIndex(of: 9), tab > line.startIndex,
+                      let n = Int(String(decoding: line[(tab + 1)...], as: UTF8.self)) else { continue }
+                let word = String(decoding: line[..<tab], as: UTF8.self)
+                addStems(word)
+                addNouns(word)
+                entries.append((hash(word), UInt32(clamping: n), n < commonCount))
+                if n >= commonCount { syllables.formUnion(word) } else { rareSyllables.formUnion(word) }
+            }
+        }
+        entries.sort { $0.rare != $1.rare ? !$0.rare : $0.hash < $1.hash }
+        let split = entries.firstIndex { $0.rare } ?? entries.count
+        let vocabulary = entries[..<split], rare = entries[split...]
+        return (vocabulary.map(\.hash), vocabulary.map(\.count), rare.map(\.hash), rare.map(\.count), stems, syllables, rareSyllables, nouns())
     }()
 
-    // ponytail: upstream keeps the words for the new one-syllable-noun / list-syllable statics; REA
-    // kept only hashes. Loaded again here for them — re-fold into `lists` when re-optimizing memory.
-    private static let vocabularyCounts: [(word: String, count: Int)] = {
-        guard let url = Resources.koreanVocabulary, let text = try? String(contentsOf: url, encoding: .utf8) else { return [] }
-        return text.split(whereSeparator: \.isNewline).compactMap {
-            let parts = $0.split(separator: "\t")
-            guard parts.count == 2, let n = Int(parts[1]) else { return nil }
-            return (String(parts[0]), n)
-        }
-    }()
-    private static let vocabulary = Set(vocabularyCounts.filter { $0.count >= commonCount }.map(\.word))
-    private static let rareVocabulary = Set(vocabularyCounts.filter { $0.count < commonCount }.map(\.word))
+    /// REA: a binary search of the sorted hashes.
+    private static func contains(_ sorted: [UInt64], _ word: String) -> Bool { index(sorted, word) != nil }
 
     private static func index(_ sorted: [UInt64], _ word: String) -> Int? {
         let h = hash(word)
@@ -285,19 +275,6 @@ public struct KoreanModel: Sendable {
         knowsSyllable(syllable) || Self.lists.rareSyllables.contains(syllable) // REA: lists
     }
 
-    private static let rareListSyllables: Set<Character> = {
-        var set = Set<Character>()
-        for word in rareVocabulary { set.formUnion(word) }
-        return set
-    }()
-
-    private static let listSyllables: Set<Character> = {
-        var set = Set<Character>()
-        for word in vocabulary { set.formUnion(word) }
-        for word in corpusWords { set.formUnion(word) }
-        return set
-    }()
-
     /// Whether `hangul` (2+ syllables) contains an adjacent syllable pair attested in Korean sentences.
     public func hasAttestedBigram(_ hangul: String) -> Bool {
         var previous: UInt32?
@@ -353,7 +330,7 @@ public struct KoreanModel: Sendable {
     private func scoringSyllableLogProbability(_ syllable: Character) -> Double {
         if let logP = tiers[syllable] { return logP }
         if knowsSyllable(syllable) || hasAttestedOpenStem(syllable) { return Self.unknownSyllableLogP }
-        // Rare subtitle tail (`rareListSyllables`) only rescues 2+ syllable words (`촉매`), not
+        // Rare subtitle tail (`lists.rareSyllables`) only rescues 2+ syllable words (`촉매`), not
         // single-syllable subtitle typos (`묨` from `aya`).
         return Self.unattestedSyllableLogP
     }
@@ -366,7 +343,7 @@ public struct KoreanModel: Sendable {
         for (i, unit) in units.enumerated() {
             switch unit {
             case .syllable(let s):
-                if multiSyllable, tiers[s] == nil, Self.rareListSyllables.contains(s) {
+                if multiSyllable, tiers[s] == nil, Self.lists.rareSyllables.contains(s) {
                     total += Self.unknownSyllableLogP
                 } else {
                     total += scoringSyllableLogProbability(s)
