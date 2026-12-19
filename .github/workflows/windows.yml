@@ -33,6 +33,12 @@ jobs:
       - name: Installer
         shell: cmd
         run: Windows\installer\build.cmd
+      - name: Settings self-test
+        shell: cmd
+        # KoEnJaSettings.exe is a GUI-subsystem binary, so start /wait to get its exit code.
+        run: |
+          start /wait "" .build\windows-tip\KoEnJaSettings.exe --selftest
+          if errorlevel 1 (echo self-test failed & exit /b 1)
       - uses: actions/upload-artifact@v4
         with:
           name: KoEnJa-Setup
