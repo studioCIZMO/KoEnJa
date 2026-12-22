@@ -12,8 +12,12 @@ struct ConversionCandidate {
     int kanaCount;
     /** A completion of the reading rather than a conversion of it: listed, never shown live. */
     bool isPrediction = false;
+    /** A phrase of the user's text replacements: never learned (`InputSession::learnConversion`). Not compared. */
+    bool isReplacement = false;
 
-    bool operator==(const ConversionCandidate&) const = default;
+    bool operator==(const ConversionCandidate& other) const {
+        return text == other.text && kanaCount == other.kanaCount && isPrediction == other.isPrediction;
+    }
 };
 
 /** Kana → kanji conversion: a dictionary converter in the IME, fakes in tests. */

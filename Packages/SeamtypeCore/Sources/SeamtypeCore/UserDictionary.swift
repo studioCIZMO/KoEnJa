@@ -217,9 +217,19 @@ public struct UserDictionary: Equatable, Sendable {
 
     // MARK: - Files
 
-    public static func decode(_ data: Data) -> UserDictionary? {
-        guard let entries = try? JSONDecoder().decode([Entry].self, from: data) else { return nil }
-        return UserDictionary(entries.filter { !$0.keys.isEmpty && ($0.language != nil || $0.text?.isEmpty == false) })
+    public static func decode(_ data: Data) -> UserDictionary? { decodeSkipping(data)?.dictionary }
+
+    /// The entries that can be read, and how many can't (a typo, or a newer version's value): one of
+    /// those doesn't take the others with it. Nil when the file isn't a JSON array at all.
+    static func decodeSkipping(_ data: Data) -> (dictionary: UserDictionary, skipped: Int)? {
+        struct Item: Decodable {
+            let entry: Entry?
+            init(from decoder: Decoder) { entry = try? Entry(from: decoder) }
+        }
+        guard let items = try? JSONDecoder().decode([Item].self, from: data) else { return nil }
+        let entries = items.compactMap(\.entry)
+        return (UserDictionary(entries.filter { !$0.keys.isEmpty && ($0.language != nil || $0.text?.isEmpty == false) }),
+                items.count - entries.count)
     }
 
     public func encoded() -> Data? {
@@ -385,11 +395,13 @@ public final class DictionaryEngine: DecisionEngine, @unchecked Sendable {
     private static func read(_ storeURL: URL?, today: Date) -> UserDictionary {
         guard let storeURL else { return UserDictionary() }
         if let data = try? Data(contentsOf: storeURL) {
-            guard var saved = UserDictionary.decode(data) else {
+            guard var (saved, skipped) = UserDictionary.decodeSkipping(data) else {
                 // Unreadable (hand-edited, or from a newer version): keep it aside, don't overwrite it.
                 SupportDirectory.setAside(storeURL)
                 return UserDictionary()
             }
+            // The next save writes only what was read: the file as it was stays beside it.
+            if skipped > 0 { SupportDirectory.keepCopy(of: storeURL) }
             if saved.dropExpired(today: today) { write(saved, to: storeURL) }
             return saved
         }
@@ -503,7 +515,10 @@ public final class DictionaryEngine: DecisionEngine, @unchecked Sendable {
     }
 
     public func decide(_ keys: String, context: DecisionContext) -> Decision {
-        let entry = lock.withLock { self.entry(for: keys, app: context.app) }
+        var entry = lock.withLock { self.entry(for: keys, app: context.app) }
+        // Remembered as Korean, or English with a Korean particle: no reading with Korean off, so the
+        // engine decides. The entry stays for where Korean is on.
+        if !context.korean, entry?.language == .korean || entry?.language == .mixed { entry = nil }
         if let entry, entry.wins, let language = entry.language {
             // Rendered by the base engine: this engine's own render(.mixed) would ask it to
             // decide the keys again, find them in the dictionary, and so on without end.
@@ -514,7 +529,7 @@ public final class DictionaryEngine: DecisionEngine, @unchecked Sendable {
             decision.rememberedKeys = keys
             return decision
         }
-        if let split = withParticle(keys, japanese: context.japanese) { return split }
+        if let split = withParticle(keys, japanese: context.japanese, korean: context.korean) { return split }
         var context = context
         if let entry, entry.strength == .weak { context.nudge = entry.language }
         return base.decide(keys, context: context)
@@ -528,8 +543,8 @@ public final class DictionaryEngine: DecisionEngine, @unchecked Sendable {
     /// capitals (so + が is そが), and doesn't split keys that read as a Korean word or one with
     /// a particle (sha + 들을 is 놈들을) or as clean romaji (toki + は is ときは). The same
     /// confidence as the engine's own splits, so a Strict app splits too. Japanese particles only
-    /// with `japanese` (off in an app that turns Japanese off).
-    func withParticle(_ keys: String, japanese: Bool = true) -> Decision? {
+    /// with `japanese` (off in an app that turns Japanese off), Korean ones with `korean`.
+    func withParticle(_ keys: String, japanese: Bool = true, korean: Bool = true) -> Decision? {
         let japaneseParticles = japaneseParticles && japanese
         guard keys.count >= 3, !english.isKnownWord(keys) else { return nil }
         let chars = Array(keys)
@@ -544,14 +559,14 @@ public final class DictionaryEngine: DecisionEngine, @unchecked Sendable {
             let how = (word.source == .user ? "added " : "learned ") + word.keys + "+particle"
             switch language {
             case .korean:
-                guard let front = HangulComposer.compose(keys: word.keys), front.strayJamo.isEmpty,
+                guard korean, let front = HangulComposer.compose(keys: word.keys), front.strayJamo.isEmpty,
                       let particle = Self.koreanParticle(tail), let last = front.text.last,
                       MixedWord.finalSound(of: last).flatMap({ MixedWord.particleAgrees(particle, final: $0) }) != false
                 else { continue }
                 return remembered(Decision(language: .korean, confidence: SplittingEngine.confidence, output: front.text + particle, explanation: how), front.text, word.keys)
             case .english:
                 guard word.keys.count >= 3 || word.keys.contains(where: \.isUppercase) else { continue }
-                if let particle = Self.koreanParticle(tail), !readsAsKoreanWord(keys) {
+                if korean, let particle = Self.koreanParticle(tail), !readsAsKoreanWord(keys) {
                     let mixed = MixedWord(english: word.keys, koreanKeys: tail, korean: particle)
                     return remembered(Decision(language: .mixed, confidence: SplittingEngine.confidence, output: mixed.text, explanation: how), word.keys, word.keys)
                 }
@@ -604,11 +619,14 @@ public final class DictionaryEngine: DecisionEngine, @unchecked Sendable {
     /// the word corrected once, learned for good (the second time), or forgotten (switched back
     /// to Araso's own reading, which drops a remembered word in one go); nil when it taught
     /// nothing (back to the engine's choice with nothing learned, a word added by hand, keys too long).
+    /// `korean`: whether Korean is on where they were typed, for Araso's own reading of them.
+    /// `japanese`: the same for Japanese. An entry in a language that is off there decided nothing, so
+    /// going back to the engine's choice doesn't forget it.
     @discardableResult
-    public func learn(_ keys: String, as language: Language, engineChoice: Language? = nil) -> Learning? {
+    public func learn(_ keys: String, as language: Language, engineChoice: Language? = nil, korean: Bool = true, japanese: Bool = true) -> Learning? {
         guard learning else { return nil }
-        let shown = engineChoice ?? decide(keys, context: DecisionContext()).language
-        let own = ownDecision(keys, context: DecisionContext()).language
+        let shown = engineChoice ?? decide(keys, context: DecisionContext(korean: korean)).language
+        let own = ownDecision(keys, context: DecisionContext(korean: korean)).language
         let day = today()
         var learning: Learning?
         persist(lock.withLock {
@@ -616,6 +634,8 @@ public final class DictionaryEngine: DecisionEngine, @unchecked Sendable {
             let learned = { (entry: UserDictionary.Entry) in
                 entry.keys == keys && entry.forEveryApp && entry.source == .learned && entry.language != nil
             }
+            if language == shown, let hidden = store.entries.first(where: learned)?.language,
+               !korean && (hidden == .korean || hidden == .mixed) || !japanese && hidden == .japanese { return nil }
             // Switched away from the reading the dictionary gave, back to Araso's own.
             if language == own, store.entries.first(where: learned)?.language == shown, store.forgetLearned(keys) {
                 learning = .forgot

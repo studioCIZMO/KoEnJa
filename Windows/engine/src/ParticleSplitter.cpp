@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <tuple>
 
 #include "HangulComposer.h"
 #include "Jamo.h"
@@ -23,13 +24,15 @@ ParticleSplitter::ParticleSplitter(const EnglishModel& english, std::shared_ptr<
                                    const JapaneseModel* japanese)
     : english(english), korean(std::move(korean)), japanese(japanese) {}
 
-std::optional<ParticleSplitter::Split> ParticleSplitter::split(const std::u16string& keys, bool japaneseOn, std::optional<Language> previousLanguage) const {
-    auto s = scored(keys, japaneseOn, previousLanguage);
+std::optional<ParticleSplitter::Split> ParticleSplitter::split(const std::u16string& keys, bool japaneseOn, std::optional<Language> previousLanguage,
+                                                               bool koreanOn) const {
+    auto s = scored(keys, japaneseOn, previousLanguage, koreanOn);
     if (!s || s->lead < weights.margin) return std::nullopt;
     return s->split;
 }
 
-std::optional<ParticleSplitter::Scored> ParticleSplitter::scored(const std::u16string& keys, bool japaneseOn, std::optional<Language> previousLanguage) const {
+std::optional<ParticleSplitter::Scored> ParticleSplitter::scored(const std::u16string& keys, bool japaneseOn, std::optional<Language> previousLanguage,
+                                                                 bool koreanOn) const {
     const size_t n = keys.size();
     if (n < 3 || english.isKnownWord(keys)) return std::nullopt;
     std::optional<Split> best;
@@ -53,7 +56,7 @@ std::optional<ParticleSplitter::Scored> ParticleSplitter::scored(const std::u16s
         double score = (*w + particle - weights.switchCost) / double(n);
         if (!best || score > bestScore) { best = std::move(split); bestScore = score; }
     };
-    for (size_t start = 2; start < n; start++) {
+    for (size_t start = 2; start < (koreanOn ? n : 2); start++) {
         auto tail = keys.substr(start);
         if (!DubeolsikLayout::startsSyllable(tail[0])) continue;
         auto composed = HangulComposer::compose(tail);
@@ -75,10 +78,12 @@ std::optional<ParticleSplitter::Scored> ParticleSplitter::scored(const std::u16s
         }
     }
     auto wholeRomaji = RomajiComposer::compose(keys);
-    auto wholeHangul = HangulComposer::compose(keys);
-    auto [w, word] = englishThenKoreanWord(keys, &wholeRomaji, wholeHangul);
+    auto wholeHangul = koreanOn ? HangulComposer::compose(keys) : std::nullopt;
+    double w = NEGATIVE_INFINITY;
+    std::optional<WordSplit> word;
+    if (koreanOn) std::tie(w, word) = englishThenKoreanWord(keys, &wholeRomaji, wholeHangul);
     if (!best && !word) return std::nullopt;
-    double k = acronymFront ? NEGATIVE_INFINITY : koreanScore(keys, wholeHangul);
+    double k = acronymFront || !koreanOn ? NEGATIVE_INFINITY : koreanScore(keys, wholeHangul);
     double e = english.averageLogProbability(keys) - weights.unknownWord / double(n);
     auto enSplit = best ? std::get_if<Japanese>(&*best) : nullptr;
     bool commonLongEnglishFront = false;

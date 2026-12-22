@@ -42,7 +42,7 @@ public struct KoreanModel: Sendable {
     }
 
     // REA: reads the vocabulary now (off the main thread), not on the first key that needs it.
-    public static func warmUp() { _ = lists }
+    public static func warmUp() { loadLists() }
     /// Loading the syllable counts takes a moment; share one instance.
     public static let shared = KoreanModel()
 
@@ -207,6 +207,11 @@ public struct KoreanModel: Sendable {
 
     /// REA: a binary search of the sorted hashes.
     private static func contains(_ sorted: [UInt64], _ word: String) -> Bool { index(sorted, word) != nil }
+
+    /// Reads the word lists and what is made from them, which otherwise waits for the first word that
+    /// asks. From any thread: a key typed meanwhile waits for the rest. REA: one `lists` pass holds
+    /// what upstream keeps in several statics.
+    public static func loadLists() { _ = (lists, corpusWords, loanwords) }
 
     private static func index(_ sorted: [UInt64], _ word: String) -> Int? {
         let h = hash(word)

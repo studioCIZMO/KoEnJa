@@ -1,0 +1,3 @@
+/* The name Finder, Launchpad and Spotlight show. */
+CFBundleName = "한영일 설정";
+CFBundleDisplayName = "한영일 설정";

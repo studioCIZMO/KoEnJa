@@ -41,14 +41,17 @@ if let flag = CommandLine.arguments.firstIndex(of: "--vim") {
 // `Araso --settings [general|keys|apps|typing|learning|about]`: the settings window, started from the input menu.
 if let flag = CommandLine.arguments.firstIndex(of: "--settings") {
     let next = CommandLine.arguments.dropFirst(flag + 1).first
-    MainActor.assumeIsolated { runSettingsApp(tab: next.flatMap(SettingsTab.init(rawValue:)) ?? .general) }
+    MainActor.assumeIsolated { runSettingsApp(tab: next.flatMap(SettingsTab.init(rawValue:))) }
 }
 
 // `Araso --register`: register this bundle as an input method and enable its input source,
 // for the user running it (the installer package runs it as the logged-in user). Recent macOS
 // may still want the user to add it in System Settings → Keyboard → Input Sources.
 if CommandLine.arguments.contains("--register") {
-    let status = MainActor.assumeIsolated { Registration.run() }
+    let status = MainActor.assumeIsolated {
+        Uninstaller.installSettingsApp()
+        return Registration.run()
+    }
     print(status == noErr ? "registered \(Bundle.main.bundlePath)" : "could not register (\(status))")
     exit(status == noErr ? 0 : 1)
 }
@@ -126,7 +129,9 @@ guard let server = IMKServer(name: connectionName, bundleIdentifier: Bundle.main
     fatalError("KoEnJa: could not start IMKServer '\(connectionName)'. Run from the installed .app bundle.")
 }
 
-// Build the language models (and load the Japanese dictionary) before the first keystroke.
+// Build the language models (and load the Japanese dictionary) before the first keystroke. The Korean
+// lists beside the main thread, which answers apps meanwhile.
+DispatchQueue.global(qos: .userInitiated).async { KoreanModel.loadLists() }
 MainActor.assumeIsolated {
     _ = Runtime.shared.engine.decide("warmup", context: DecisionContext())
     _ = Runtime.shared.converter?.candidates(for: "あ")

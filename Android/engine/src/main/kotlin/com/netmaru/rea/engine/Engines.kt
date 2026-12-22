@@ -41,7 +41,8 @@ object Engines {
                                       storeFile = learningFile)
         // Kana while typing, candidates in the bar above, as on the system's Japanese keyboard
         // (live conversion off by default: it guessed whole phrases wrong, はなしま → 話魔).
-        val session = InputSession(engine, converter, heuristic.japanese != null, liveConversion, returnConfirmsOnly)
+        val session = InputSession(engine, converter, heuristic.japanese != null, liveConversion, returnConfirmsOnly,
+                                   koreanEnabled = Language.KOREAN in order)
         session.fullWidthDigits = fullWidthDigits
         session.fullWidthSpace = fullWidthSpace
         return session

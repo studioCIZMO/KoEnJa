@@ -93,11 +93,13 @@ public:
                      const JapaneseModel* japanese = nullptr);
 
     /** The best split of [keys], if it beats reading the whole token as one language.
-     *  Japanese particles only with [japaneseOn]. */
-    std::optional<Split> split(const std::u16string& keys, bool japaneseOn, std::optional<Language> previousLanguage = std::nullopt) const;
+     *  Japanese particles only with [japaneseOn], Korean particles and words only with [koreanOn]. */
+    std::optional<Split> split(const std::u16string& keys, bool japaneseOn, std::optional<Language> previousLanguage = std::nullopt,
+                               bool koreanOn = true) const;
 
     /** The best split and how far it leads the best whole-token reading (for tuning). */
-    std::optional<Scored> scored(const std::u16string& keys, bool japaneseOn, std::optional<Language> previousLanguage = std::nullopt) const;
+    std::optional<Scored> scored(const std::u16string& keys, bool japaneseOn, std::optional<Language> previousLanguage = std::nullopt,
+                                 bool koreanOn = true) const;
 
     /** A split that may stand on its own, and its score. */
     struct WordSplit {

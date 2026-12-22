@@ -6,7 +6,7 @@ val upload = Properties().apply { file("${System.getProperty("user.home")}/.koen
 android {
     namespace = "com.netmaru.rea"
     compileSdk = 36
-    defaultConfig { applicationId = "com.cizmo.koenja"; minSdk = 26; targetSdk = 36; versionCode = 13; versionName = "0.2.10" }
+    defaultConfig { applicationId = "com.cizmo.koenja"; minSdk = 26; targetSdk = 36; versionCode = 14; versionName = "0.2.11" }
     if (upload.isNotEmpty()) {
         signingConfigs.create("upload") {
             storeFile = file(upload.getProperty("storeFile")); storePassword = upload.getProperty("storePassword")

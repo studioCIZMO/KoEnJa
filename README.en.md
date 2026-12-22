@@ -93,6 +93,7 @@ curl -fsSL https://raw.githubusercontent.com/studioCIZMO/KoEnJa/main/Mac/get.sh 
 Both install into `/Library/Input Methods` (the package asks for your administrator password as it installs, get.sh once, to make that folder; an earlier copy in `~/Library` is moved). You can also unzip `KoEnJa-Mac.zip` and move `KoEnJa.app` to `/Library/Input Methods` yourself. Then add it in System Settings → Keyboard → Input Sources → Edit… → + → Korean →
 **KoEnJa** (log out and back in once if it isn't listed). The app and the package are signed with CIZMO's Developer ID and notarized by Apple.
 Installed beside Araso, it keeps its settings and learned words apart (`~/Library/Application Support/KoEnJa`).
+**KoEnJa Settings**, which opens the settings window, goes into the Applications folder (`~/Applications` on a first install by get.sh) and works before KoEnJa is added to the input sources (from 0.3.21). If you don't type Korean, turn off **Korean Input** in the input menu: words are then English or Japanese only.
 Updates come through the input menu's "Update to KoEnJa x.y.z…" or Settings → About. If you mistype one letter of a Korean word, hold right ⌥ to see corrected guesses. To have a clear typo fixed as the word ends, turn on Settings → Fix typos (off by default). The source is in `Mac/`.
 
 <details>
@@ -450,9 +451,9 @@ These are the Mac input method's settings (iOS, Android and Windows have their o
 - pause KoEnJa in this text field (like the pause key)
 - turn word conversion on or off for the app in front, set its conversion threshold
   (Normal/Strict), whether Esc switches languages, whether the word is held after Space or
-  punctuation and whether Japanese is on in it, or drop its settings. Those are greyed while
+  punctuation and whether Korean and Japanese are on in it, or drop its settings. Those are greyed while
   conversion is off
-- turn Japanese Input (the default, for every app without its own) and Live Conversion on or off
+- turn Korean Input and Japanese Input (the default, for every app without its own) and Live Conversion on or off
 - undo the last learned word, see and forget the words the dictionary changed lately, and open Try
   Typing, the dictionary or the settings window
 
@@ -460,9 +461,9 @@ The settings window has these panes, and changes apply at once.
 
 | Pane | What's there |
 | --- | --- |
-| Languages | converting words on or off, Japanese on or off, the Layouts card (Hangul: 2-set, 3-set final, 3-set 390; English and romaji: QWERTY, Colemak, Colemak-DH), Japanese input and its options, resetting the kanji candidate order |
+| Languages | converting words on or off, Korean and Japanese on or off, the Layouts card (Hangul: 2-set, 3-set final, 3-set 390; English and romaji: QWERTY, Colemak, Colemak-DH), Japanese input and its options, resetting the kanji candidate order |
 | Keys | the language switch keys, Return, the pause key |
-| Apps | how sure a word must be to convert (Normal, Strict) and per-app behavior: Japanese, switch keys, after Space / punctuation (`apps.json`) |
+| Apps | how sure a word must be to convert (Normal, Strict) and per-app behavior: Korean, Japanese, switch keys, after Space / punctuation (`apps.json`) |
 | Dictionary | words you added and words learned, in one list (`dictionary.json`): **+** to type keys and pick their reading (English, Korean, Japanese) and app; from a row's ⋯, keep a learned word for good or remove it. A word corrected once shows how long until it's forgotten |
 | Try Typing | how each word was decided, with scores, and adding its keys to the dictionary |
 | About | version, what changed, updates, uninstall |
@@ -484,6 +485,7 @@ restart the input method: `pkill -x KoEnJa`.
 
 | Key | Default | What it does |
 | --- | --- | --- |
+| `korean` | on | Detect Korean. Off, no word is taken as Korean: no particle after English (`github에`), no Korean reading on the switch key, no typo guesses. With Japanese off too, only English is left. |
 | `japanese` | **off** | Detect romaji Japanese and convert it. |
 | `liveConversion` | off | While you type a Japanese phrase, show its top kanji candidate (`今日はいい天気でs`); Return commits it as shown. Like macOS Live Conversion. |
 | `returnConfirmsOnly` | on | Return on an underlined word only confirms it. Off, the app gets that Return too (a Japanese phrase is still only confirmed). |
@@ -529,9 +531,10 @@ unless you list it.
 | --- | --- | --- |
 | `enabled` | `true` | `false` passes every key through (plain English). |
 | `conversionThreshold` | `0.5` | Convert away from the typed letters only when at least this sure. `0.97` (Strict) keeps short shell commands from turning into Hangul in a terminal; `0.5` converts more Korean when you write prose. |
-| `switchKeys` | `["rightOption", "shiftEscape"]` | The keys that switch readings ([language switch keys](#language-switch-keys)): `"rightOption"` (right ⌥ tapped alone), `"optionSpace"` (⌥Space), `"rightShift"` (right ⇧ tapped alone), `"escape"` (Esc), `"shiftEscape"` (⇧Esc). A key not chosen goes to the app. `escapeToApp`, from 0.1.8 and earlier, is read and carried over. |
+| `switchKeys` | `["rightOption", "shiftEscape"]` | The keys that switch readings ([language switch keys](#language-switch-keys)): `"rightOption"` (right ⌥ tapped alone), `"optionSpace"` (⌥Space), `"rightShift"` (right ⇧ tapped alone), `"escape"` (Esc), `"shiftEscape"` (⇧Esc), `"rightCommand"` (right ⌘ tapped alone), `"rightControl"` (right ⌃ tapped alone), or a shortcut recorded with **Choose Your Own…** in the settings window, written as in `pauseKey`: `{ "keyCode": 49, "modifiers": ["control"], "key": "Space" }` (0.3.20 and earlier can't read a list with a shortcut in it and use the default). A key not chosen goes to the app. `escapeToApp`, from 0.1.8 and earlier, is read and carried over. |
 | `holdSpace` | `false` | Space or a punctuation mark (not a digit) goes inside the underline instead of ending the word. Like a word being typed, a switch key changes it and Delete deletes; the next word puts it in with that character. For terminals, which can't change a committed word, so set it per app (in `"*"` it holds in every app); Return follows `returnConfirmsOnly` (by default it only confirms), and text replacements don't fire. |
 | `fullWidth` | `true` | `false` keeps numbers and spaces half-width in this app whatever the full-width settings say (terminals, code editors). |
+| `korean` | none | Korean in this app, the same way: left out, it follows `korean` in `settings.json`. Per app only. |
 | `japanese` | none | Japanese in this app. Left out, it follows `japanese` in `settings.json`; `false` decides words here between Korean and English only (no conversion, no live conversion) even with Japanese on, and `true` types Japanese here even with it off. Per app only. |
 
 </details>

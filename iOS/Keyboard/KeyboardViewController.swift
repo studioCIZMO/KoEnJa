@@ -111,7 +111,10 @@ final class KeyboardViewController: UIInputViewController {
         // (live conversion off by default: it guessed whole phrases wrong, はなしま → 話魔).
         let session = InputSession(engine: engine, converter: converter, japaneseEnabled: japanese != nil,
                                    liveConversion: preferences.liveConversion,
-                                   returnConfirmsOnly: preferences.returnConfirmsOnly)
+                                   returnConfirmsOnly: preferences.returnConfirmsOnly,
+                                   // Araso 0.7: without Korean in the order nothing reads as Korean
+                                   // (it was only ranked far down before).
+                                   koreanEnabled: preferences.order.contains(.korean))
         session.fullWidthDigits = preferences.fullWidthDigits
         session.fullWidthSpace = preferences.fullWidthSpace
         return session

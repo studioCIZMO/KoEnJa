@@ -142,14 +142,17 @@ class DictionaryEngine(
     internal fun entry(keys: String): UserDictionary.Entry? = synchronized(this) { byKeys[keys] }
 
     override fun decide(keys: String, context: DecisionContext): Decision {
-        val entry = synchronized(this) { byKeys[keys] }
+        var entry = synchronized(this) { byKeys[keys] }
+        // Remembered as Korean, or English with a Korean particle: no reading with Korean off, so the
+        // engine decides. The entry stays for where Korean is on.
+        if (!context.korean && (entry?.language == Language.KOREAN || entry?.language == Language.MIXED)) entry = null
         if (entry != null && entry.wins) {
             // Rendered by the base engine: this engine's own render(MIXED) would ask it to
             // decide the keys again, find them in the dictionary, and so on without end.
             return Decision(entry.language, 1.0, base.render(keys, entry.language),
                             if (entry.source == UserDictionary.Source.USER) "added" else "learned")
         }
-        withParticle(keys)?.let { return it }
+        withParticle(keys, context.korean)?.let { return it }
         return base.decide(keys, if (entry != null) context.copy(nudge = entry.language) else context)
     }
 
@@ -160,8 +163,9 @@ class DictionaryEngine(
      *  one-key word. An English word, as in [ParticleSplitter], needs 3 letters unless it has
      *  capitals (so + が is そが), and doesn't split keys that read as a Korean word or one with
      *  a particle (sha + 들을 is 놈들을) or as clean romaji (toki + は is ときは). The same
-     *  confidence as the engine's own splits, so a Strict app splits too. */
-    fun withParticle(keys: String): Decision? {
+     *  confidence as the engine's own splits, so a Strict app splits too. Korean particles only
+     *  with [korean]. */
+    fun withParticle(keys: String, korean: Boolean = true): Decision? {
         if (keys.length < 3 || english.isKnownWord(keys)) return null
         val fronts = synchronized(this) {
             (keys.length - 1 downTo 2).mapNotNull { length -> byKeys[keys.substring(0, length)]?.takeIf { it.wins } }
@@ -172,7 +176,7 @@ class DictionaryEngine(
             when (word.language) {
                 Language.KOREAN -> {
                     val front = HangulComposer.compose(word.keys)
-                    if (front == null || front.strayJamo.isNotEmpty()) continue
+                    if (!korean || front == null || front.strayJamo.isNotEmpty()) continue
                     val particle = koreanParticle(tail) ?: continue
                     val last = front.text.lastOrNull() ?: continue
                     if (MixedWord.finalSound(last)?.let { MixedWord.particleAgrees(particle, it) } == false) continue
@@ -180,7 +184,7 @@ class DictionaryEngine(
                 }
                 Language.ENGLISH -> {
                     if (word.keys.length < 3 && !word.keys.any { it.isUpperCase() }) continue
-                    val particle = koreanParticle(tail)
+                    val particle = if (korean) koreanParticle(tail) else null
                     if (particle != null && !readsAsKoreanWord(keys)) {
                         return Decision(Language.MIXED, SplittingEngine.CONFIDENCE, MixedWord(word.keys, tail, particle).text, how)
                     }
@@ -211,16 +215,21 @@ class DictionaryEngine(
      *  back to the engine's choice forgets the word.
      *
      *  Pass [engineChoice] when the caller already knows what was shown (the input method
-     *  always does: a fresh decision might not match). */
-    fun learn(keys: String, language: Language, engineChoice: Language? = null) {
+     *  always does: a fresh decision might not match). [korean], [japanese]: whether each is on
+     *  where the keys were typed. An entry in a language that is off there decided nothing, so
+     *  going back to the engine's choice doesn't forget it. */
+    fun learn(keys: String, language: Language, engineChoice: Language? = null, korean: Boolean = true, japanese: Boolean = true) {
         if (!learning) return
-        val shown = engineChoice ?: decide(keys, DecisionContext()).language
-        val own = ownDecision(keys, DecisionContext()).language
+        val shown = engineChoice ?: decide(keys, DecisionContext(korean = korean)).language
+        val own = ownDecision(keys, DecisionContext(korean = korean)).language
         val day = today()
         persist(synchronized(this) {
             val before = store.entries.toList()
             // Switched away from the reading the dictionary gave, back to Araso's own: forgotten in one go.
             val learned = store.entries.firstOrNull { it.keys == keys && it.source == UserDictionary.Source.LEARNED }
+            val hidden = learned?.language
+            if (language == shown && (!korean && (hidden == Language.KOREAN || hidden == Language.MIXED) ||
+                                      !japanese && hidden == Language.JAPANESE)) return@synchronized null
             if (!(language == own && learned?.language == shown && store.forgetLearned(keys))) store.learn(keys, language, shown, day)
             changed(before)
         })

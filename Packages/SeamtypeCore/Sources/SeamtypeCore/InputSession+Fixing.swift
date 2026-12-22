@@ -125,7 +125,7 @@ extension InputSession {
             client.text(in: NSRange(location: entry.location, length: utf16(entry.text))) == entry.text
         }
         let next = asIs ? entry.language
-            : entry.language.next(for: entry.keys, japanese: japaneseEnabled, splits: engineSplits(entry.keys))
+            : entry.language.next(for: entry.keys, japanese: japaneseEnabled, korean: koreanEnabled, splits: engineSplits(entry.keys))
         guard asIs || next != entry.language else { return false }
         // The words after it, while each follows the one before and is as it went in. Only when the
         // word's own space or symbol is as it went in too (`touchedEntry` checks the word alone, all a
@@ -325,7 +325,7 @@ extension InputSession {
         let range = NSRange(location: commit.location, length: utf16(commit.text))
         guard conversion == nil, commit.inLine == nil, !capsWord, client.marksAnywhere,
               client.insertsRightAfterAnInsert || afterCaretMove,
-              caret.location == NSMaxRange(range), caret.length == 0, client.text(in: range) == commit.text
+              isCaret(caret, rightAfter: range), client.text(in: range) == commit.text
         else { return false }
         let piece = Fixing.Piece(keys: commit.keys, decided: commit.decided, language: commit.language,
                                  text: String(commit.text.dropLast(commit.boundary.count)), boundary: commit.boundary,
@@ -375,7 +375,7 @@ extension InputSession {
         let caret = client.selectedRange()
         let range = NSRange(location: commit.location, length: utf16(commit.text))
         guard conversion == nil, commit.inLine == nil, !capsWord, client.marksAnywhere, !client.insertsRightAfterAnInsert,
-              caret.location == NSMaxRange(range), caret.length == 0, client.text(in: range) == commit.text
+              isCaret(caret, rightAfter: range), client.text(in: range) == commit.text
         else { return false }
         finalize(Committed(keys: commit.keys, decided: commit.decided, committedAs: commit.language,
                            language: commit.language, text: commit.text, boundary: commit.boundary,
@@ -416,7 +416,7 @@ extension InputSession {
         guard let commit = lastCommit else { return false }
         // A word switched in the line too: `switchInPlace` puts the caret at its end first.
         let caret = client.selectedRange()
-        return caret.length == 0 && caret.location == commit.location + utf16(commit.text)
+        return isCaret(caret, rightAfter: NSRange(location: commit.location, length: utf16(commit.text)))
     }
 
     func stepReadings(_ listed: Readings, down: Bool, _ client: TextClient) -> Bool {
@@ -464,19 +464,22 @@ extension InputSession {
     /// The word being typed only confirmed, the caret after it: the word just committed, with no
     /// boundary, so a switch key still changes it as after Space. False, nothing done, for a held
     /// word or where the field gives no place for it. Without `insert`, the word stays marked, for a
-    /// guess to take its place.
-    func confirmTyped(_ client: TextClient, insert: Bool = true) -> Bool {
+    /// guess to take its place. With `held`, a held word goes in too, with its boundary.
+    func confirmTyped(_ client: TextClient, insert: Bool = true, held: Bool = false) -> Bool {
         let marked = client.markedRange()
         let location = marked.location != NSNotFound ? marked.location : client.selectedRange().location
-        guard heldBoundary == nil, location != NSNotFound else { return false }
+        guard held || heldBoundary == nil, location != NSNotFound else { return false }
         let previous = previousLanguage
         passedRun = nil
+        let boundary = heldBoundary.map(String.init) ?? "", typed = heldTyped.map(String.init)
+        heldBoundary = nil
         let word = finishWord()
-        if insert { client.insertText(word.text, replacing: nil) }
-        noteRun(word.text)
+        let text = word.text + (word.language == .korean ? boundary : typed ?? boundary)
+        if insert { client.insertText(text, replacing: nil) }
+        noteRun(text)
         lastCommit = Committed(keys: word.keys, decided: word.decided, committedAs: word.language,
-                               language: word.language, text: word.text, boundary: "",
-                               location: location, previous: previous, learns: !inURLRun)
+                               language: word.language, text: text, boundary: boundary,
+                               location: location, previous: previous, learns: !inURLRun, typedBoundary: typed)
         return true
     }
 
@@ -657,7 +660,7 @@ extension InputSession {
                 fixing.cut = (cut + 1..<fixing.pieces[0].keys.count).first { cutKeepsTheWord(fixing, $0) }
             } else if fixing.count < fixing.pieces.count,
                       fixing.pieces[fixing.count].language.cycle(for: fixing.pieces[fixing.count].keys,
-                                                                 japanese: japaneseEnabled, splits: false)
+                                                                 japanese: japaneseEnabled, korean: koreanEnabled, splits: false)
                           .contains(fixing.language) {
                 fixing.count += 1
                 if fixing.count > fixing.marked {
@@ -839,7 +842,7 @@ extension InputSession {
     /// the last clause the fix is confirmed, as Return confirms it with nothing converted.
     func pickInFix(_ conversion: Conversion, _ fixing: inout Fixing, _ client: TextClient) -> Bool {
         let candidate = conversion.current
-        converter?.learn(candidate, for: conversion.kana)
+        learnConversion(candidate, for: conversion.kana)
         fixing.picked += candidate.text
         let rest = String(conversion.kana.dropFirst(candidate.kanaCount))
         let candidates = rest.isEmpty ? [] : conversionCandidates(for: rest)
@@ -861,10 +864,10 @@ extension InputSession {
     private func clauseCycle(_ fixing: Fixing) -> [Language] {
         if fixing.count == 1 {
             let keys = clauseKeys(fixing)
-            return fixing.language.cycle(for: keys, japanese: japaneseEnabled, splits: engineSplits(keys))
+            return fixing.language.cycle(for: keys, japanese: japaneseEnabled, korean: koreanEnabled, splits: engineSplits(keys))
         }
         let cycles = fixing.pieces.prefix(fixing.count).enumerated().map { i, word in
-            word.language.cycle(for: i == 0 ? clauseKeys(fixing) : word.keys, japanese: japaneseEnabled, splits: false)
+            word.language.cycle(for: i == 0 ? clauseKeys(fixing) : word.keys, japanese: japaneseEnabled, korean: koreanEnabled, splits: false)
         }
         return [Language.english, .korean, .japanese].filter { language in cycles.allSatisfy { $0.contains(language) } }
     }
@@ -909,7 +912,7 @@ extension InputSession {
     private func restLanguage(_ fixing: Fixing, _ rest: String) -> Language {
         if fixing.lead > 0 { return asItWentIn(fixing) }
         return engine.decide(rest, context: DecisionContext(previousLanguage: fixing.language.sentenceLanguage, app: app,
-                                                            japanese: japaneseEnabled)).language
+                                                            japanese: japaneseEnabled, korean: koreanEnabled)).language
     }
 
     /// The marked text as it reads now (the words it takes in, from the first), and where the clause
@@ -1009,7 +1012,7 @@ extension InputSession {
         let render: (String, Language) -> String = { keys, language in self.committedReading(keys, as: language) }
         if fixing.cut != nil || (fixing.lead > 0 && fixing.count == 1) {
             let head = clauseKeys(fixing)
-            let own = engine.decide(head, context: DecisionContext(app: app, japanese: japaneseEnabled)).language
+            let own = engine.decide(head, context: DecisionContext(app: app, japanese: japaneseEnabled, korean: koreanEnabled)).language
             return readings(of: head, as: fixing.language, decided: own, rendered: render)
         }
         if fixing.count == 1 { return readings(of: first.keys, as: fixing.language, decided: first.decided, rendered: render) }
@@ -1038,7 +1041,7 @@ extension InputSession {
         guard let cased else { return }
         let client = Self.uncased(cased)
         guard markLanded(fixing, client) else { return dropMisplacedMark(fixing, client) }
-        if let converting { converter?.learn(converting.current, for: converting.kana) }
+        if let converting { learnConversion(converting.current, for: converting.kana) }
         client.insertText(text, replacing: nil)
         let delta = utf16(text) - utf16(fixing.markOriginal)
         caretToLineEnd(fixing, client, delta: delta)
@@ -1105,6 +1108,14 @@ extension InputSession {
 
     /// The text's length in the field's UTF-16 range units.
     func utf16(_ text: String) -> Int { (text as NSString).length }
+
+    /// Whether nothing is selected and the caret is where `range` ends. False where either place isn't
+    /// known (NSNotFound, Int.max: a field that doesn't say, `[-1, 0]` from Windows' text service),
+    /// asked before anything is added to it: that overflows, and `NSMaxRange` traps on it off macOS.
+    func isCaret(_ caret: NSRange, rightAfter range: NSRange) -> Bool {
+        caret.location != NSNotFound && range.location != NSNotFound && caret.length == 0
+            && caret.location == NSMaxRange(range)
+    }
 
     /// The words of the line that reach `location` or past it changed place or went: forgotten.
     func forgetRecent(from location: Int) {

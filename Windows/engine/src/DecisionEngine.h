@@ -32,8 +32,10 @@ std::u16string raw(Language language);
  *  are skipped (no Korean for "ra-men"), and so are garbled ones (dkssud as
  *  Japanese: dkっすd; loose consonants and ㅜ/ㅠ such as ㅁㅊ or ㅜㅜ aren't garbled) as long as a clean alternative exists — a typo can still
  *  be forced into its language when nothing reads cleanly. [splits]: whether the engine
- *  splits the keys (x에, hello월드 as well as github에); left out, the particle split decides. */
-Language nextLanguage(Language language, const std::u16string& keys, bool japanese = false, std::optional<bool> splits = std::nullopt);
+ *  splits the keys (x에, hello월드 as well as github에); left out, the particle split decides.
+ *  With [korean] off neither Korean nor a split. */
+Language nextLanguage(Language language, const std::u16string& keys, bool japanese = false, std::optional<bool> splits = std::nullopt,
+                      bool korean = true);
 
 /** What the engine knows besides the token itself. */
 struct DecisionContext {
@@ -45,6 +47,8 @@ struct DecisionContext {
     std::optional<Language> nudge;
     /** Surrounding sentence language when the preceding word is an embedded foreign word. */
     std::optional<Language> earlierLanguage;
+    /** Korean is a reading here: false with it off in the settings. */
+    bool korean = true;
 };
 
 struct Decision {

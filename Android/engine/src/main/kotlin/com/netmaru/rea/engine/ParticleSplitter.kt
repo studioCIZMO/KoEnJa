@@ -74,12 +74,12 @@ class ParticleSplitter(
     data class Scored(val split: Split, val lead: Double, val detail: String)
 
     /** The best split of [keys], if it beats reading the whole token as one language.
-     *  Japanese particles only with [japaneseOn]. */
-    fun split(keys: String, japaneseOn: Boolean, previousLanguage: Language? = null): Split? =
-        scored(keys, japaneseOn, previousLanguage)?.takeIf { it.lead >= weights.margin }?.split
+     *  Japanese particles only with [japaneseOn], Korean particles and words only with [koreanOn]. */
+    fun split(keys: String, japaneseOn: Boolean, previousLanguage: Language? = null, koreanOn: Boolean = true): Split? =
+        scored(keys, japaneseOn, previousLanguage, koreanOn)?.takeIf { it.lead >= weights.margin }?.split
 
     /** The best split and how far it leads the best whole-token reading (for tuning). */
-    fun scored(keys: String, japaneseOn: Boolean, previousLanguage: Language? = null): Scored? {
+    fun scored(keys: String, japaneseOn: Boolean, previousLanguage: Language? = null, koreanOn: Boolean = true): Scored? {
         val n = keys.length
         if (n < 3 || english.isKnownWord(keys)) return null
         var best: Split? = null
@@ -105,7 +105,7 @@ class ParticleSplitter(
             val score = (w + particle - weights.switchCost) / n
             if (best == null || score > bestScore) { best = split; bestScore = score }
         }
-        for (start in 2 until n) {
+        for (start in 2 until (if (koreanOn) n else 2)) {
             val tail = keys.substring(start)
             if (!DubeolsikLayout.startsSyllable(tail[0])) continue
             val composed = HangulComposer.compose(tail) ?: continue
@@ -125,10 +125,10 @@ class ParticleSplitter(
             }
         }
         val wholeRomaji = RomajiComposer.compose(keys)
-        val wholeHangul = HangulComposer.compose(keys)
-        val (w, word) = englishThenKoreanWord(keys, wholeRomaji, wholeHangul)
+        val wholeHangul = if (koreanOn) HangulComposer.compose(keys) else null
+        val (w, word) = if (koreanOn) englishThenKoreanWord(keys, wholeRomaji, wholeHangul) else Double.NEGATIVE_INFINITY to null
         if (best == null && word == null) return null
-        val k = if (acronymFront) Double.NEGATIVE_INFINITY else koreanScore(keys, wholeHangul)
+        val k = if (acronymFront || !koreanOn) Double.NEGATIVE_INFINITY else koreanScore(keys, wholeHangul)
         val e = english.averageLogProbability(keys) - weights.unknownWord / n
         val enFront = (best as? Split.Japanese)?.english
         val commonLongEnglishFront = if (enFront != null && enFront.length >= 5 && english.isCommonWord(enFront)) {

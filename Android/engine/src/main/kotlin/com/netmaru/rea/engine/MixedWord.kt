@@ -124,14 +124,15 @@ class SplittingEngine(
         val splitContext = if (context.previousLanguage?.sentenceLanguage == Language.KOREAN ||
             context.earlierLanguage?.sentenceLanguage == Language.KOREAN) Language.KOREAN
             else context.previousLanguage?.sentenceLanguage
-        when (val split = particles.split(keys, japaneseOn = japanese != null, previousLanguage = splitContext)) {
+        when (val split = particles.split(keys, japaneseOn = japanese != null, previousLanguage = splitContext,
+                                           koreanOn = context.korean)) {
             is ParticleSplitter.Split.Korean -> return Decision(Language.MIXED, CONFIDENCE, split.mixed.text,
                                                                 "split ${split.mixed.english}+${split.mixed.korean}")
             is ParticleSplitter.Split.Japanese -> return Decision(Language.JAPANESE, CONFIDENCE, split.english + split.particle,
                                                                   "split ${split.english}+${split.particle}")
             null -> {}
         }
-        val single = MixedWord.splitSingleLetter(keys)
+        val single = if (context.korean) MixedWord.splitSingleLetter(keys) else null
         if (single != null && !english.isKnownWord(keys) && !particles.readsAsKorean(keys)) {
             return Decision(Language.MIXED, CONFIDENCE, single.text, "split ${single.english}+${single.korean}")
         }
@@ -171,15 +172,15 @@ class SplittingEngine(
             val beforeDigit = index + 1 < pieces.size && pieces[index + 1].first.first().isNumber
             val afterDigit = index > 0 && pieces[index - 1].first.last().isNumber
             val particle = if (index > 0 && index == pieces.size - 1) particle(after = text) else null
-            if (readsAsKoreanPiece(text, beforeDigit, afterDigit, afterEnglish = previous == Language.ENGLISH,
-                                   atEnd = index == pieces.size - 1)) {
+            if (context.korean && readsAsKoreanPiece(text, beforeDigit, afterDigit, afterEnglish = previous == Language.ENGLISH,
+                                                     atEnd = index == pieces.size - 1)) {
                 output.append(HangulComposer.composeRuns(text))
                 languages.add(Language.KOREAN)
                 previous = Language.KOREAN
                 // Only as sure as the letters alone are (as the word without the digit would go in),
                 // so a Strict app keeps an unsure one English.
                 if (index == 0) confidence = minOf(confidence, this.base.decide(text, context).confidence)
-            } else if (particle != null) {
+            } else if (context.korean && particle != null) {
                 // A particle ending the word after the last digit or mark, or one letter on (mp3 + 를,
                 // k8s + 에: sdp; not mp3fmf-1); not an English word there (merry-go: not 해, heh-heh: not
                 // 도), nor more of one (mani-pedi).

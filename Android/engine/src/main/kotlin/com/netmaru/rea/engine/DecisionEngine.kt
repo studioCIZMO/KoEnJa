@@ -25,15 +25,16 @@ enum class Language {
      *  are skipped (no Korean for "ra-men"), and so are garbled ones (dkssud as
      *  Japanese: dkっすd; loose consonants and ㅜ/ㅠ such as ㅁㅊ or ㅜㅜ aren't garbled) as long as a clean alternative exists — a typo can still
      *  be forced into its language when nothing reads cleanly. [splits]: whether the engine
-     *  splits the keys (x에, hello월드 as well as github에); left out, the particle split decides. */
-    fun next(keys: String, japanese: Boolean = false, splits: Boolean? = null): Language {
+     *  splits the keys (x에, hello월드 as well as github에); left out, the particle split decides.
+     *  With [korean] off neither Korean nor a split. */
+    fun next(keys: String, japanese: Boolean = false, splits: Boolean? = null, korean: Boolean = true): Language {
         val order = if (japanese && RomajiComposer.isArrowAlone(keys)) listOf(JAPANESE, KOREAN, ENGLISH, MIXED)
             else listOf(ENGLISH, MIXED, KOREAN, JAPANESE)
         val available = order.filter {
             when (it) {
                 ENGLISH -> true
-                MIXED -> splits ?: (MixedWord.split(keys) != null)
-                KOREAN -> HangulComposer.composeEachRun(keys) != null
+                MIXED -> korean && (splits ?: (MixedWord.split(keys) != null))
+                KOREAN -> korean && HangulComposer.composeEachRun(keys) != null
                 JAPANESE -> japanese
             }
         }
@@ -63,6 +64,8 @@ data class DecisionContext(
     val app: String? = null,
     /** Surrounding sentence language when the preceding word is an embedded foreign word. */
     val earlierLanguage: Language? = null,
+    /** Korean is a reading here: false with it off ([InputSession.koreanEnabled]). */
+    val korean: Boolean = true,
 )
 
 data class Decision(
@@ -157,7 +160,8 @@ class HeuristicEngine(
             return Decision(Language.ENGLISH, 0.99, keys, "held Shift over a stray consonant")
         }
         if (japanese != null && RomajiComposer.isArrowAlone(keys)) {
-            return Decision(Language.JAPANESE, 0.99, RomajiComposer.compose(keys).text, "a z arrow", Language.KOREAN)
+            return Decision(Language.JAPANESE, 0.99, RomajiComposer.compose(keys).text, "a z arrow",
+                            if (context.korean) Language.KOREAN else Language.ENGLISH)
         }
 
         var e = english.averageLogProbability(keys.filter { it.isLetter() })
@@ -174,7 +178,7 @@ class HeuristicEngine(
 
         val inKoreanContext = context.previousLanguage?.sentenceLanguage == Language.KOREAN ||
             context.earlierLanguage?.sentenceLanguage == Language.KOREAN || context.nudge == Language.KOREAN
-        var k = korean.score(keys, context.partial)
+        var k = if (context.korean) korean.score(keys, context.partial) else null
         val shiftedSingleSyllable = !known && keys.length >= 3 && e < -2.8 &&
             keys.firstOrNull()?.let { it.isUpperCase() && DubeolsikLayout.isKoreanShiftKey(it) } == true &&
             keys.drop(1).all { it.isLowerCase() } && k?.let {

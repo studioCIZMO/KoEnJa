@@ -93,6 +93,15 @@ if [ -d "$staged" ]; then
   rm -rf "/Library/Application Support/KoEnJa/Install"
   rmdir "/Library/Application Support/KoEnJa" 2>/dev/null || true
 fi
+# The app that opens the settings window, for the Applications folder and Spotlight (from Araso's
+# postinstall). KoEnJa types without it: failing here doesn't fail the install.
+helper="$app/Contents/Helpers/KoEnJa Settings.app"
+settings="Applications/KoEnJa Settings.app"
+copied=
+if [ -d "$helper" ]; then
+  rm -rf "/$settings"
+  if ditto "$helper" "/$settings"; then copied=1; else echo "KoEnJa: could not put KoEnJa Settings in /Applications" >&2; fi
+fi
 # SIGTERM, then SIGKILL whatever is left, and wait until it is gone: a KoEnJa still running would
 # keep the old code, and registering may start one.
 pkill -x KoEnJa 2>/dev/null || true
@@ -105,6 +114,8 @@ if [ -n "$user" ] && [ "$user" != root ]; then
   as_user() { launchctl asuser "$uid" sudo -u "$user" "$@"; }
   # The user's bundle (get.sh's model): the updater replaces its Contents without a password.
   chown -R "$user" "$app" 2>/dev/null || true
+  # KoEnJa Settings too, so the new copy's --register (get.sh, the updater) replaces its Contents.
+  [ -z "$copied" ] || chown -R "$user" "/$settings" 2>/dev/null || true
   lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
   # Let LaunchServices take in the changed bundle first: left to --register, the update ran
   # asynchronously beside its TISRegisterInputSource, failed, and the source was gone after.
@@ -133,6 +144,11 @@ if [ -n "$user" ] && [ "$user" != root ]; then
       echo "KoEnJa: $app didn't register; the old copy in $home/Library/Input Methods is kept" >&2
       kept=1
     fi
+  fi
+  # Their KoEnJa Settings too, once the package's is in /Applications.
+  if [ -n "$copied" ] && [ -n "$home" ] && [ -d "$home/$settings" ]; then
+    as_user "$lsregister" -u "$home/$settings" 2>/dev/null || true
+    rm -rf "$home/$settings"
   fi
   as_user killall TextInputMenuAgent 2>/dev/null || true
   # The switch indicator by the caret keeps the icon it read first (they ignore SIGTERM).

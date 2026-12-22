@@ -180,18 +180,21 @@ const UserDictionary::Entry* DictionaryEngine::entry(const std::u16string& keys)
 
 Decision DictionaryEngine::decide(const std::u16string& keys, const DecisionContext& context) {
     auto e = entry(keys);
+    // Remembered as Korean, or English with a Korean particle: no reading with Korean off, so the
+    // engine decides. The entry stays for where Korean is on.
+    if (!context.korean && e && (e->language == Language::KOREAN || e->language == Language::MIXED)) e = nullptr;
     if (e && e->wins()) {
         // Rendered by the base engine: this engine's own render(MIXED) would ask it to
         // decide the keys again, find them in the dictionary, and so on without end.
         return Decision{e->language, 1.0, base->render(keys, e->language), e->source == Entry::Source::User ? u"added" : u"learned"};
     }
-    if (auto split = withParticle(keys)) return *split;
+    if (auto split = withParticle(keys, context.korean)) return *split;
     auto nudged = context;
     if (e && e->strength == Entry::Strength::Weak) nudged.nudge = e->language;
     return base->decide(keys, nudged);
 }
 
-std::optional<Decision> DictionaryEngine::withParticle(const std::u16string& keys) {
+std::optional<Decision> DictionaryEngine::withParticle(const std::u16string& keys, bool korean) {
     if (keys.size() < 3 || english.isKnownWord(keys)) return std::nullopt;
     for (size_t length = keys.size() - 1; length >= 2; length--) {
         auto word = entry(keys.substr(0, length));
@@ -202,14 +205,14 @@ std::optional<Decision> DictionaryEngine::withParticle(const std::u16string& key
             case Language::KOREAN: {
                 auto front = HangulComposer::compose(word->keys);
                 auto particle = koreanParticle(tail);
-                if (!front || !front->strayJamo().empty() || !particle || front->units.empty()) continue;
+                if (!korean || !front || !front->strayJamo().empty() || !particle || front->units.empty()) continue;
                 auto final = MixedWord::finalSound(front->text().back());
                 if (final && MixedWord::particleAgrees(*particle, *final) == false) continue;
                 return Decision{Language::KOREAN, SplittingEngine::CONFIDENCE, front->text() + *particle, how};
             }
             case Language::ENGLISH: {
                 if (word->keys.size() < 3 && !any(word->keys, isUpperCase)) continue;
-                if (auto particle = koreanParticle(tail); particle && !readsAsKoreanWord(keys)) {
+                if (auto particle = koreanParticle(tail); korean && particle && !readsAsKoreanWord(keys)) {
                     MixedWord mixed{word->keys, tail, *particle};
                     return Decision{Language::MIXED, SplittingEngine::CONFIDENCE, mixed.text(), how};
                 }
@@ -254,13 +257,20 @@ std::optional<std::u16string> DictionaryEngine::japaneseParticle(const std::u16s
     return composed.text;
 }
 
-void DictionaryEngine::learn(const std::u16string& keys, Language language, std::optional<Language> engineChoice) {
+void DictionaryEngine::learn(const std::u16string& keys, Language language, std::optional<Language> engineChoice, bool korean,
+                             bool japanese) {
     if (!learning) return;
-    Language shown = engineChoice ? *engineChoice : decide(keys, DecisionContext{}).language;
+    DecisionContext context;
+    context.korean = korean;
+    Language shown = engineChoice ? *engineChoice : decide(keys, context).language;
     // Araso's own reading: the engine under the dictionary, without a nudge.
-    Language own = base->decide(keys, DecisionContext{}).language;
+    Language own = base->decide(keys, context).language;
     auto before = store.entries;
     auto learned = std::find_if(store.entries.begin(), store.entries.end(), [&](auto& e) { return e.keys == keys && e.source == Entry::Source::Learned; });
+    if (language == shown && learned != store.entries.end()) {
+        Language hidden = learned->language;
+        if ((!korean && (hidden == Language::KOREAN || hidden == Language::MIXED)) || (!japanese && hidden == Language::JAPANESE)) return;
+    }
     // Switched away from the reading the dictionary gave, back to Araso's own: forgotten in one go.
     bool forgot = language == own && learned != store.entries.end() && learned->language == shown && store.forgetLearned(keys);
     if (!forgot) store.learn(keys, language, shown, UserDictionary::today());

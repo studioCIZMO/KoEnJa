@@ -26,6 +26,8 @@ struct TextRange {
     int length;
 
     long long end() const { return (long long)location + length; }
+    /** The field says where this is: not NOT_FOUND, nor the -1 of TSF's `[-1, 0]` for a field without positions. */
+    bool found() const { return location >= 0 && location != NOT_FOUND; }
     bool operator==(const TextRange&) const = default;
 };
 
@@ -190,6 +192,9 @@ public:
     std::shared_ptr<DictionaryEngine> engine;
     std::shared_ptr<JapaneseConverter> converter;
     bool japaneseEnabled;
+    /** Korean is one of the languages a word is decided between. Off, nothing reads as Korean: the
+     *  engine, the switch key's readings, 3-set's digit and symbol keys. */
+    const bool koreanEnabled;
     /** Live conversion: a Japanese phrase is shown as its top kanji candidate while it is typed,
      *  and committed that way. */
     const bool liveConversion;
@@ -215,7 +220,8 @@ public:
     std::optional<Trace> lastTrace;
 
     InputSession(std::shared_ptr<DictionaryEngine> engine, std::shared_ptr<JapaneseConverter> converter = nullptr,
-                 bool japaneseEnabled = false, bool liveConversion = false, bool returnConfirmsOnly = true);
+                 bool japaneseEnabled = false, bool liveConversion = false, bool returnConfirmsOnly = true,
+                 bool koreanEnabled = true);
 
     /** A new text field became active: forget the sentence context. */
     void activate();
@@ -397,6 +403,10 @@ private:
     std::optional<std::pair<std::u16string, Language>> lastRecorded;
 
     bool digitsFullWidth() const;
+    /** 3-set is the layout Korean is typed on, and Korean is on. */
+    bool typesSebeolsik() const;
+    /** The engine's context for the word being typed, with the languages that are on. */
+    DecisionContext context(std::optional<Language> previous, bool partial, std::optional<Language> earlier = std::nullopt) const;
     bool isLive() const;
     void setPreviousLanguage(std::optional<Language> value);
     void pushSentenceLanguage(Language language);
@@ -431,6 +441,7 @@ private:
     std::optional<std::u16string> keptOnScreen(const std::u16string& kana);
     void deleteLive(std::optional<std::pair<std::u16string, std::u16string>> shown = std::nullopt);
     std::u16string committedJapanese();
+    void learnConversion(const ConversionCandidate& candidate, const std::u16string& kana);
     void startConversion(TextClient& client);
     void showKanaForms(bool katakanaFirst, std::optional<std::u16string> kana, std::optional<std::u16string> romaji, TextClient& client,
                        bool committedClause = false);

@@ -16,11 +16,13 @@ final class InputController: IMKInputController {
     /// KoEnJa: when the priority key (`Settings.priorityKey`) went down on its own: a tap moves the
     /// priority to the next language.
     private var priorityTapDown: Date?
-    /// Which switch key (right ⌥ or right ⇧, in `AppPolicy.switchKeys`) went down and when,
+    /// Which switch key (a right modifier in `AppPolicy.switchKeys`) went down and when,
     /// while no other key has been pressed with it: a tap switches the word's language.
     private var switchTapDown: (key: UInt16, at: Date)? {
         didSet { if switchTapDown == nil { MainActor.assumeIsolated { LongPressWave.hide() } } }
     }
+    /// Whether the session took the last press of a switch key (⌥Space, ⇧Esc, a recorded shortcut), for its repeats.
+    private var switchPressHandled = false
     /// A terminal was waiting for a password at the last key (`PasswordPrompt`): its keys went to
     /// the app as typed, and what was being typed went in before the first of them.
     private var passingPassword = false
@@ -65,10 +67,8 @@ final class InputController: IMKInputController {
         static let up: UInt16 = 126
         static let f6: UInt16 = 97
         static let f7: UInt16 = 98
-        static let rightOption: UInt16 = 61
         static let leftCommand: UInt16 = 55
         static let rightCommand: UInt16 = 54
-        static let rightShift: UInt16 = 60
         static let space: UInt16 = 49
     }
 
@@ -86,7 +86,7 @@ final class InputController: IMKInputController {
             session.replacements = Runtime.shared.textReplacements
             if let last = Runtime.shared.lastVim { vimChanged(to: last.signal, from: last.app) }
             let policy = session.policy
-            log.info("activate \(app ?? "?", privacy: .public) enabled=\(policy.enabled) threshold=\(policy.conversionThreshold) switchKeys=\(SwitchKey.allCases.filter(policy.switchKeys.contains).map(\.rawValue).joined(separator: ","), privacy: .public) holdSpace=\(policy.holdSpace) replacements=\(self.session.replacements.count)")
+            log.info("activate \(app ?? "?", privacy: .public) enabled=\(policy.enabled) threshold=\(policy.conversionThreshold) switchKeys=\(SwitchKey.list(policy.switchKeys).map(\.displayName).joined(separator: ","), privacy: .public) holdSpace=\(policy.holdSpace) replacements=\(self.session.replacements.count)")
         }
     }
 
@@ -144,10 +144,13 @@ final class InputController: IMKInputController {
             MainActor.assumeIsolated {
                 // ⌘ going down: the word being typed goes in before the shortcut, since an app may
                 // act on the shortcut without showing it to the input method (Ghostty pastes on ⌘V
-                // and deletes on ⌘⌫ itself).
+                // and deletes on ⌘⌫ itself). Where the ⌘ may be a switch key's, the word stays the one
+                // just committed, for that key to change.
                 if event.keyCode == KeyCode.leftCommand || event.keyCode == KeyCode.rightCommand,
                    event.modifierFlags.contains(.command) {
-                    if session.commandPressed(client: textClient(input), heldWordOnly: false) {
+                    let switching = session.policy.commandSwitches(rightKey: event.keyCode == KeyCode.rightCommand,
+                                                                   pauseKey: Runtime.shared.settings.pauseKey)
+                    if session.commandPressed(client: textClient(input), heldWordOnly: false, switching: switching) {
                         syncStrip(input) // a conversion's candidates went in with it: the strip goes too
                     }
                 }
@@ -177,13 +180,18 @@ final class InputController: IMKInputController {
         return MainActor.assumeIsolated {
             if case .shortcut(let shortcut) = Runtime.shared.settings.pauseKey,
                shortcut.matches(keyCode: event.keyCode, modifiers: KeyModifiers(event.modifierFlags)) {
-                togglePause(client: input)
+                // Held, it repeats: once per press.
+                if !event.isARepeat { togglePause(client: input) }
                 return true
             }
             let key = key(for: event)
+            // So does a switch key: once per press, the repeats going where the press went (the app's,
+            // when there was no word to switch).
+            if key == .cycle, event.isARepeat { return switchPressHandled }
             noteWordRect(input)
             // The raw field: this `handle` notes Caps Lock for the word first, then applies `cased`.
             let handled = session.handle(key, client: IMKClient(input, marks: self), capsLock: event.modifierFlags.contains(.capsLock))
+            if key == .cycle { switchPressHandled = handled }
             // Positions only, never text.
             if let note = session.fixingNote {
                 session.fixingNote = nil
@@ -342,13 +350,12 @@ final class InputController: IMKInputController {
         log.info("priority=\(language.rawValue, privacy: .public)")
     }
 
-    /// A switch key (right ⌥ or right ⇧) pressed and released on its own, within a moment:
-    /// switch the word being typed, or the one just committed, to its next reading (as Esc
+    /// A switch key (a right modifier: ⌥ or ⇧, ⌘ or ⌃ when recorded) pressed and released on its
+    /// own, within a moment: switch the word being typed, or the one just committed, to its next reading (as Esc
     /// does). The app still gets the modifier's events, and a lone modifier does nothing there,
     /// so nothing leaks the way an Esc can (Chromium apps see an Esc the input method took and
     /// close their window).
     @MainActor private func switchTapChanged(_ event: NSEvent, client: IMKTextInput) {
-        let flag: NSEvent.ModifierFlags
         if case .tap(let tap) = Runtime.shared.settings.pauseKey, tap.keyCode == event.keyCode {
             switchTapDown = nil // the pause key wins where an app chose the same key
             return
@@ -357,13 +364,11 @@ final class InputController: IMKInputController {
             switchTapDown = nil // and so does the priority key (KoEnJa)
             return
         }
-        switch event.keyCode {
-        case KeyCode.rightOption where session.policy.switchKeys.contains(.rightOption): flag = .option
-        case KeyCode.rightShift where session.policy.switchKeys.contains(.rightShift): flag = .shift
-        default:
+        guard let tap = session.policy.switchKeys.compactMap(\.tap).first(where: { $0.keyCode == event.keyCode }) else {
             switchTapDown = nil // another modifier joined in, or one that isn't a switch key here
             return
         }
+        let flag = NSEvent.ModifierFlags(tap)
         if event.modifierFlags.contains(flag) {
             // Only on its own: a key remapped as a Hyper key (Karabiner) reports ⌃⌥⇧⌘ at once,
             // and its tap belongs to whatever the user bound it to.
@@ -559,6 +564,10 @@ final class InputController: IMKInputController {
     /// Maps a key-down event to a session key, preserving shifted arrows and configured switch
     /// keys. Letters use the chosen layout and Shift alone; other shortcuts become `.other`.
     @MainActor private func key(for event: NSEvent) -> InputSession.Key {
+        if !session.inVimNormalMode,
+           session.policy.switches(keyCode: event.keyCode, modifiers: KeyModifiers(event.modifierFlags)) {
+            return .cycle // a shortcut recorded as a switch key; vim's own in its normal mode
+        }
         let modifiers = event.modifierFlags.intersection([.command, .control, .option])
         if modifiers == .option, !event.modifierFlags.contains(.shift), event.keyCode == KeyCode.space,
            session.policy.switchKeys.contains(.optionSpace) {
@@ -645,6 +654,7 @@ final class InputController: IMKInputController {
                 // A session from before a settings change is replaced, unpaused, on the next key.
                 #selector(togglePause(_:)), on: current.map { $0.generation == runtime.generation && $0.session.paused } ?? false)
             menu.addItem(.separator())
+            add(L("Korean Input"), #selector(toggleKorean(_:)), on: runtime.settings.korean)
             add(L("Japanese Input"), #selector(toggleJapanese(_:)), on: runtime.settings.japanese)
             add(L("Live Conversion"), #selector(toggleLiveConversion(_:)), on: runtime.settings.liveConversion,
                 enabled: runtime.japaneseLoaded, indent: 1) // also where only an app has Japanese on
@@ -664,7 +674,9 @@ final class InputController: IMKInputController {
                     enabled: policy.enabled, indent: 2, value: app)
                 add(L("Hold the Word After Space or Punctuation"), #selector(toggleHoldSpace(_:)), on: policy.holdSpace,
                     enabled: policy.enabled, indent: 2, value: app)
-                // On or off here whatever the Languages tab says; the item under them is that tab's.
+                // On or off here whatever the Languages tab says; the items above are that tab's.
+                add(L("Korean Input in This App"), #selector(toggleAppKorean(_:)),
+                    on: policy.korean(default: runtime.settings.korean), enabled: policy.enabled, indent: 2, value: app)
                 add(L("Japanese Input in This App"), #selector(toggleAppJapanese(_:)),
                     on: policy.japanese(default: runtime.settings.japanese), enabled: policy.enabled, indent: 2, value: app)
                 if listed {
@@ -710,6 +722,10 @@ final class InputController: IMKInputController {
         return MainActor.assumeIsolated { current?.session.app }
     }
 
+    @objc func toggleKorean(_ sender: Any?) {
+        MainActor.assumeIsolated { Runtime.shared.update { $0.korean.toggle() } }
+    }
+
     @objc func toggleJapanese(_ sender: Any?) {
         MainActor.assumeIsolated { Runtime.shared.update { $0.japanese.toggle() } }
     }
@@ -741,6 +757,14 @@ final class InputController: IMKInputController {
         guard let app = appOf(sender) else { return }
         MainActor.assumeIsolated {
             Runtime.shared.updatePolicy(for: app) { $0.holdSpace.toggle() }
+        }
+    }
+
+    @objc func toggleAppKorean(_ sender: Any?) {
+        guard let app = appOf(sender) else { return }
+        MainActor.assumeIsolated {
+            let koreanOn = Runtime.shared.settings.korean
+            Runtime.shared.updatePolicy(for: app) { $0.korean = $0.korean(default: koreanOn) == koreanOn ? !koreanOn : nil }
         }
     }
 

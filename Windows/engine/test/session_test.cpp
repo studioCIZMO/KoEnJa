@@ -847,6 +847,234 @@ int main(int argc, char** argv) {
     }
 
 
+    { // KoreanOffTests.swift: with Korean off nothing reads as Korean. The engines first.
+        using enum Language;
+        DecisionContext off;
+        off.korean = false;
+        auto heuristic = Engines::makeHeuristic({KOREAN, ENGLISH, JAPANESE});
+        CHECK(heuristic->decide(u"dkssud", DecisionContext{}).language == KOREAN);
+        CHECK(heuristic->decide(u"dkssud", off).language != KOREAN);
+        CHECK(heuristic->decide(u"dkssud", off).runnerUp != KOREAN);
+        bool zBefore = RomajiComposer::zSymbols;
+        RomajiComposer::zSymbols = true;
+        CHECK(heuristic->decide(u"zh", DecisionContext{}).runnerUp == KOREAN);
+        CHECK(heuristic->decide(u"zh", off).language == JAPANESE && heuristic->decide(u"zh", off).runnerUp == ENGLISH);
+        RomajiComposer::zSymbols = zBefore;
+        // The switch key's readings: neither Korean nor a split.
+        CHECK(nextLanguage(ENGLISH, u"dkssud") == KOREAN);
+        CHECK(nextLanguage(ENGLISH, u"dkssud", false, std::nullopt, false) == ENGLISH);
+        CHECK(nextLanguage(ENGLISH, u"githubdp", true, true) == MIXED);
+        CHECK(nextLanguage(ENGLISH, u"githubdp", true, true, false) == JAPANESE);
+        CHECK(nextLanguage(JAPANESE, u"githubdp", true, true, false) == ENGLISH);
+        // The particle split: Japanese particles only.
+        ParticleSplitter splitter(EnglishModel::shared(), std::make_shared<KoreanModel>(), JapaneseModel::shared());
+        CHECK(splitter.split(u"githubdp", true).has_value());
+        CHECK(!splitter.split(u"githubdp", true, std::nullopt, false));
+        CHECK(splitter.split(u"hellodnjfem", true).has_value());
+        CHECK(!splitter.split(u"hellodnjfem", true, std::nullopt, false));
+        auto de = splitter.split(u"githubde", true, std::nullopt, false);
+        CHECK(de && ParticleSplitter::text(*de) == u"githubで");
+
+        // The session. ⎋ is a switch key.
+        auto session = [](bool japanese, std::optional<std::filesystem::path> file = std::nullopt, bool korean = false,
+                          std::shared_ptr<JapaneseConverter> converter = nullptr) {
+            std::vector<Language> order{ENGLISH}; // Korean is off without it in the order
+            if (korean) order.insert(order.begin(), KOREAN);
+            if (japanese) order.push_back(JAPANESE);
+            auto s = Engines::makeSession(order, std::move(converter), false, true, false, false, std::move(file));
+            s->activate();
+            return s;
+        };
+        auto typed = [](InputSession& s, Field& field, const std::u16string& text) {
+            for (char16_t ch : text) {
+                Key key = ch == u'⎋' ? CYCLE : isLetter(ch) ? Key::letter(ch) : Key::printable(ch);
+                if (!s.handle(key, field) && ch != u'⎋') field.insertText(std::u16string(1, ch), std::nullopt);
+            }
+            return field.value;
+        };
+        auto hasHangul = [](const std::u16string& text) {
+            return any(text, [](char16_t c) { return (c >= u'가' && c <= u'힣') || (c >= u'ㄱ' && c <= u'ㅣ'); });
+        };
+        // nothingReadsAsKorean: while typing, at Space or through the switch key.
+        for (auto keys : {u"dkssud", u"gksrmf", u"githubdp", u"xdp", u"hellodnjfem", u"mp3fmf", u"dhqtus1", u"rirekifmf",
+                          u"kyouhaehtlfkr", u"dhsmfdmsgoogle", u"rr"}) {
+            for (bool japanese : {true, false}) {
+                Field field;
+                auto s = session(japanese);
+                for (char16_t ch : std::u16string(keys)) CHECK(!hasHangul(typed(*s, field, std::u16string(1, ch))));
+                for (int n = 0; n < 4; n++) CHECK(!hasHangul(typed(*s, field, u"⎋")));
+                Field again;
+                auto ended = session(japanese);
+                CHECK(!hasHangul(typed(*ended, again, std::u16string(keys) + u" ")));
+                for (int n = 0; n < 4; n++) CHECK(!hasHangul(typed(*ended, again, u"⎋")));
+            }
+        }
+        { // englishAndJapaneseGoOn, englishOnly
+            Field field;
+            auto s = session(true);
+            CHECK(typed(*s, field, u"hello ") == u"hello ");
+            CHECK(typed(*s, field, u"githubde ") == u"hello githubで ");
+            CHECK(typed(*s, field, u"kyouha") == u"hello githubで きょうは");
+            Field english;
+            CHECK(typed(*session(false), english, u"dkssud kyouha hello ") == u"dkssud kyouha hello ");
+            Field on; // and on, as before
+            CHECK(typed(*session(false, std::nullopt, true), on, u"dkssud ") == u"안녕 ");
+            Field address, addressOn; // REA: nor a particle glued to an address
+            CHECK(typed(*session(false), address, u"netmaru@gmail.comdmfh ") == u"netmaru@gmail.comdmfh ");
+            CHECK(typed(*session(false, std::nullopt, true), addressOn, u"netmaru@gmail.comdmfh ") == u"netmaru@gmail.com으로 ");
+        }
+        for (Key key : {CYCLE, ESCAPE}) { // conversionOffersNoKorean
+            Field field;
+            auto s = session(true, std::nullopt, false, std::make_shared<FakeConverter>());
+            typed(*s, field, u"kyouha ");
+            CHECK(s->conversion.has_value());
+            for (int n = 0; n < 5; n++) {
+                s->handle(key, field);
+                CHECK(!hasHangul(field.value));
+            }
+        }
+        auto file = std::filesystem::temp_directory_path() / "koenja-session-korean-off.txt";
+        auto write = [&](const char* lines) {
+            std::ofstream out(file, std::ios::binary);
+            out << lines;
+        };
+        { // rememberedKoreanWaits: alone or with a particle it is decided without that, and stays remembered.
+            write("chrao\tkorean\tuser\nghostty\tenglish\tuser\n");
+            Field field;
+            auto s = session(true, file);
+            CHECK(!hasHangul(typed(*s, field, u"chrao chraofmf ghosttydp ")));
+            CHECK(endsWith(typed(*s, field, u"ghosttyde "), u" ghosttyで "));
+            auto entry = s->engine->entry(u"chrao");
+            CHECK(entry && entry->language == KOREAN);
+            Field on;
+            CHECK(typed(*session(true, file, true), on, u"chrao ") == s->engine->render(u"chrao", KOREAN) + u" ");
+            CHECK(typed(*session(true, file, true), on, u"ghosttydp ") == on.value && endsWith(on.value, u" ghostty에 "));
+        }
+        { // rememberedKoreanLeavesJapaneseShortcuts, and no Hangul shortcut
+            write("go\tkorean\tuser\n");
+            Field field;
+            auto s = session(true, file);
+            s->replacements = {{u"ご", {u"ございます"}}, {u"ㅈㅅ", {u"죄송합니다"}}};
+            CHECK(typed(*s, field, u"wt ") == u"wt ");
+            CHECK(typed(*s, field, u"go") == u"wt ご");
+        }
+        for (auto rest : {u" ", u"s "}) { // switchWithNothingToChangeTeachesNothing
+            std::filesystem::remove(file);
+            Field field;
+            auto s = session(false, file);
+            for (int n = 0; n < 2; n++) s->engine->learn(u"chrao", KOREAN, ENGLISH);
+            CHECK(s->engine->learned().count(u"chrao"));
+            typed(*s, field, u"chrao");
+            CHECK(s->handle(CYCLE, field));
+            CHECK(typed(*s, field, rest) == std::u16string(u"chrao") + rest);
+            s->activate();
+            CHECK(s->engine->learned().count(u"chrao") && s->engine->learned().at(u"chrao") == KOREAN);
+        }
+        // backToTheFirstReadingKeepsTheHiddenLanguage: a word learned in a language that is off stays.
+        for (Language hidden : {KOREAN, JAPANESE}) {
+            for (int times : {1, 2}) {
+                std::filesystem::remove(file);
+                std::u16string keys = hidden == KOREAN ? u"dkssud" : u"sushi";
+                Field field;
+                auto s = session(hidden != JAPANESE, file, hidden != KOREAN);
+                for (int n = 0; n < times; n++) s->engine->learn(keys, hidden, ENGLISH);
+                CHECK(s->engine->entry(keys) && s->engine->entry(keys)->language == hidden);
+                auto first = typed(*s, field, keys);
+                int presses = 0;
+                do { s->handle(CYCLE, field); } while (field.value != first && ++presses < 8);
+                CHECK(field.value == first && presses > 0);
+                typed(*s, field, u" ");
+                s->activate();
+                CHECK(s->engine->entry(keys) && s->engine->entry(keys)->language == hidden);
+            }
+        }
+        std::filesystem::remove(file);
+        { // threeSetKeysAreTheirSymbols
+            currentKoreanLayout = KoreanLayout::SEBEOLSIK_FINAL;
+            Field field;
+            CHECK(typed(*session(false), field, u"kf2 ;f3 0000 k8s ") == u"kf2 ;f3 0000 k8s ");
+            currentKoreanLayout = KoreanLayout::DUBEOLSIK;
+        }
+    }
+
+    { // NoPositionsTests.swift: a field that says neither where the caret nor where the marked text is
+      // (NOT_FOUND, or the text service's [-1, 0]): words go in, and nothing is read at a place it doesn't know.
+        struct NoPositions : TextClient {
+            std::u16string inserted;
+            TextRange caret;
+            explicit NoPositions(int location) : caret{location, 0} {}
+            void setMarkedText(const std::u16string&) override {}
+            void setMarkedText(const std::u16string&, TextRange) override {}
+            void insertText(const std::u16string& t, std::optional<TextRange>) override { inserted += t; }
+            TextRange selectedRange() override { return caret; }
+            TextRange markedRange() override { return {TextRange::NOT_FOUND, 0}; }
+            std::optional<std::u16string> text(TextRange range) override {
+                CHECK(range.location >= 0 && range.length >= 0 && range.location != TextRange::NOT_FOUND);
+                return std::nullopt;
+            }
+        };
+        auto type = [](InputSession& session, NoPositions& field, const std::u16string& s) {
+            for (char16_t ch : s) {
+                if (!session.handle(isLetter(ch) ? Key::letter(ch) : Key::printable(ch), field)) field.inserted += ch; // the app types the key passed on
+            }
+        };
+        for (int unknown : {TextRange::NOT_FOUND, -1}) {
+            { // wordsKeepGoingIn
+                NoPositions field(unknown);
+                auto session = Engines::makeSession({Language::KOREAN, Language::ENGLISH}, nullptr);
+                session->activate();
+                type(*session, field, u"hello world dkssud hello ");
+                CHECK(field.inserted == u"hello world 안녕 hello ");
+            }
+            { // switchKeysAndArrowsAfterAWordChangeNothing
+                NoPositions field(unknown);
+                auto session = Engines::makeSession({Language::KOREAN, Language::ENGLISH, Language::JAPANESE}, nullptr);
+                session->activate();
+                for (Key key : {CYCLE, Key{Key::Kind::Left}, Key{Key::Kind::Right}, DELETE, Key{Key::Kind::Down}}) {
+                    type(*session, field, u"dkssud ");
+                    auto before = field.inserted;
+                    session->handle(key, field);
+                    CHECK(field.inserted == before);
+                }
+            }
+            { // aCaretKnownOnlyLater: where the word would end, were the unknown place added to.
+                NoPositions field(unknown);
+                auto session = Engines::makeSession({Language::KOREAN, Language::ENGLISH}, nullptr);
+                session->activate();
+                type(*session, field, u"dkssud ");
+                field.caret = {unknown == -1 ? 2 : 3, 0};
+                session->handle(CYCLE, field);
+                type(*session, field, u"hello world ");
+                CHECK(field.inserted == u"안녕 hello world ");
+            }
+        }
+    }
+
+    { // aReplacementsPhraseIsntLearned: by Return and by typing on; a conversion chosen from the same list is.
+        Test t(false);
+        t.session->replacements = {{u"へんかん", {u"東京都港区"}}};
+        t.type(u"henkan ");
+        CHECK(t.field.value == u"東京都港区");
+        t.key(ENTER);
+        t.type(u"henkan ");
+        t.session->commit(&t.field);
+        CHECK(t.field.value == u"東京都港区東京都港区");
+        CHECK(t.converter->learned.empty());
+        t.type(u"henkan ");
+        t.key(Key{Key::Kind::Down});
+        t.key(ENTER);
+        CHECK(t.converter->learned.size() == 1 && t.converter->learned[0] == u"変換");
+    }
+
+    { // aBadEntryDoesntCostTheOthers: learning.txt is read line by line, so a bad one costs only itself.
+        auto file = std::filesystem::temp_directory_path() / "koenja-session-bad-entry.txt";
+        { std::ofstream out(file, std::ios::binary); out << "hoge\tjapanese\tuser\nrk\tklingon\tuser\nso\n3\n"; }
+        Test t(false, file);
+        auto learned = t.session->engine->learned();
+        CHECK(learned.size() == 1 && learned.count(u"hoge") && learned.at(u"hoge") == Language::JAPANESE);
+        std::filesystem::remove(file);
+    }
+
     printf("session: %d/%d\n", checks - failures, checks);
     return failures ? 1 : 0;
 }

@@ -20,6 +20,36 @@ enum Uninstaller {
         }.filter { FileManager.default.fileExists(atPath: $0.path) }
     }
 
+    /// KoEnJa Settings.app (Mac/SettingsApp): the pkg's in /Applications, the terminal install's
+    /// in the home's Applications.
+    static var settingsApps: [URL] {
+        [URL(fileURLWithPath: "/"), FileManager.default.homeDirectoryForCurrentUser]
+            .map { $0.appendingPathComponent("Applications/KoEnJa Settings.app") }
+            .filter { FileManager.default.fileExists(atPath: $0.path) }
+    }
+
+    /// KoEnJa: puts the copy of KoEnJa Settings.app this bundle carries into an Applications folder
+    /// (the package's in /Applications if it is there and the user's, else the home's), on
+    /// `--register`: every install ends with the new copy's, also an update run by an older
+    /// version's get.sh. Its Contents only: a standard user can't remove an app from /Applications.
+    /// KoEnJa types without it, so nothing here fails the install.
+    static func installSettingsApp() {
+        let files = FileManager.default
+        let helper = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/KoEnJa Settings.app/Contents")
+        guard isAvailable, files.fileExists(atPath: helper.path) else { return }
+        let system = URL(fileURLWithPath: "/Applications/KoEnJa Settings.app")
+        let app = files.isWritableFile(atPath: system.path) ? system
+            : files.homeDirectoryForCurrentUser.appendingPathComponent("Applications/KoEnJa Settings.app")
+        do {
+            try files.createDirectory(at: app, withIntermediateDirectories: true)
+            let contents = app.appendingPathComponent("Contents")
+            if files.fileExists(atPath: contents.path) { try files.removeItem(at: contents) }
+            try files.copyItem(at: helper, to: contents)
+        } catch {
+            NSLog("KoEnJa: could not put KoEnJa Settings in %@: %@", app.deletingLastPathComponent().path, error.localizedDescription)
+        }
+    }
+
     /// Only an installed copy offers it: a development build has nothing to remove.
     static var isAvailable: Bool {
         Bundle.main.bundleURL.deletingLastPathComponent().lastPathComponent == "Input Methods"
@@ -72,19 +102,20 @@ enum Uninstaller {
         let ours = sources(installedToo: true).filter { ids.contains(property($0, kTISPropertyBundleID) ?? "") }
 
         let lsregister = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
-        // The one behind the password prompt first, and each copy unregistered only once it is
-        // gone: Cancel there then leaves both copies installed and registered, as they were.
-        // The installer package's copy is the user's too (postinstall hands it over, as get.sh
+        // Those behind the password prompt first, all with one, and each copy unregistered only once
+        // it is gone: Cancel there then leaves every copy installed and registered, as they were.
+        // An administrator may write to /Applications, but not into the app the pkg put there.
+        // KoEnJa: the package's input method is the user's too (postinstall hands it over, as get.sh
         // does), but its receipt is root's: it goes behind the password prompt, with the receipt.
         let writable = { (copy: URL) in
-            FileManager.default.isWritableFile(atPath: copy.deletingLastPathComponent().path) && !hasReceipt(copy)
+            [copy, copy.deletingLastPathComponent()].allSatisfy { FileManager.default.isWritableFile(atPath: $0.path) }
+                && !(copy.deletingLastPathComponent().lastPathComponent == "Input Methods" && hasReceipt(copy))
         }
-        for copy in installedCopies.sorted(by: { !writable($0) && writable($1) }) {
-            if writable(copy) {
-                try FileManager.default.removeItem(at: copy)
-            } else {
-                try removeAsAdministrator(copy)
-            }
+        let copies = installedCopies + settingsApps
+        let locked = copies.filter { !writable($0) }
+        if !locked.isEmpty { try removeAsAdministrator(locked) }
+        for copy in copies {
+            if !locked.contains(copy) { try FileManager.default.removeItem(at: copy) }
             Self.launch(lsregister, ["-u", copy.path])
         }
 
@@ -122,13 +153,20 @@ enum Uninstaller {
         return process.terminationStatus == 0
     }
 
-    /// /Library needs an administrator: macOS's own password prompt, through AppleScript.
-    private static func removeAsAdministrator(_ copy: URL) throws {
-        let path = copy.path.replacingOccurrences(of: "'", with: "'\\''")
-        // Its own receipt, and only once the copy is gone: a copy left behind keeps its receipt.
-        let receipt = Predecessor.all.first { $0.appName == copy.lastPathComponent }?.packageID ?? packageID
-        let shell = "rm -rf '\(path)' && { pkgutil --forget \(receipt) >/dev/null 2>&1; true; }"
-        let prompt = L("KoEnJa wants to remove itself from /Library/Input Methods.")
+    /// What the pkg installed needs an administrator: macOS's own password prompt, through AppleScript.
+    private static func removeAsAdministrator(_ copies: [URL]) throws {
+        let shell = copies.map { copy in
+            let path = copy.path.replacingOccurrences(of: "'", with: "'\\''")
+            let remove = "rm -rf '\(path)'"
+            // KoEnJa Settings.app came with the input method's package.
+            guard copy.deletingLastPathComponent().lastPathComponent == "Input Methods" else { return remove }
+            // Its own receipt, and only once the copy is gone: a copy left behind keeps its receipt.
+            let receipt = Predecessor.all.first { $0.appName == copy.lastPathComponent }?.packageID ?? packageID
+            return remove + " && { pkgutil --forget \(receipt) >/dev/null 2>&1; true; }"
+        }.joined(separator: " && ")
+            // The whole command, quoted for the shell, goes inside AppleScript's quotes.
+            .replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+        let prompt = L("KoEnJa wants to remove itself from this Mac.")
             .replacingOccurrences(of: "\"", with: "\\\"")
         let source = "do shell script \"\(shell)\" with prompt \"\(prompt)\" with administrator privileges"
         var error: NSDictionary?
@@ -138,7 +176,7 @@ enum Uninstaller {
             throw Failure.script(error[NSAppleScript.errorMessage] as? String ?? L("Couldn't uninstall KoEnJa"))
         }
         // A copy still there (or a script that couldn't be made) isn't an uninstall to go on from.
-        if FileManager.default.fileExists(atPath: copy.path) { throw Failure.script(L("Couldn't uninstall KoEnJa")) }
+        if copies.contains(where: { FileManager.default.fileExists(atPath: $0.path) }) { throw Failure.script(L("Couldn't uninstall KoEnJa")) }
     }
 
     /// What to type with once Araso is gone: ABC or U.S. if enabled, else any other.

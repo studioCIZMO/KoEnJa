@@ -123,16 +123,21 @@ public:
      *  one-key word. An English word, as in [ParticleSplitter], needs 3 letters unless it has
      *  capitals (so + が is そが), and doesn't split keys that read as a Korean word or one with
      *  a particle (sha + 들을 is 놈들을) or as clean romaji (toki + は is ときは). The same
-     *  confidence as the engine's own splits, so a Strict app splits too. */
-    std::optional<Decision> withParticle(const std::u16string& keys);
+     *  confidence as the engine's own splits, so a Strict app splits too. Korean particles only
+     *  with [korean]. */
+    std::optional<Decision> withParticle(const std::u16string& keys, bool korean = true);
 
     /** Records that [keys] were corrected to [language]: once is weak, the same again sure,
      *  back to the engine's choice forgets the word, and so does a switch from the dictionary's
      *  reading back to the engine's own (as if never corrected).
      *
      *  Pass [engineChoice] when the caller already knows what was shown (the input method
-     *  always does: a fresh decision might not match). */
-    void learn(const std::u16string& keys, Language language, std::optional<Language> engineChoice = std::nullopt);
+     *  always does: a fresh decision might not match).
+     *  [korean]: whether Korean is on where they were typed, for the engine's own reading of them.
+     *  [japanese]: the same for Japanese. An entry in a language that is off there decided nothing, so
+     *  going back to the engine's choice doesn't forget it. */
+    void learn(const std::u16string& keys, Language language, std::optional<Language> engineChoice = std::nullopt,
+               bool korean = true, bool japanese = true);
 
     /** The word went in as [language] without a correction: a weak entry saying so stays. */
     void used(const std::u16string& keys, Language language);

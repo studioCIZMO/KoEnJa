@@ -120,6 +120,7 @@ pkill -a -x KoEnJa 2>/dev/null || true
 i=0; while pgrep -a -x KoEnJa >/dev/null && [ $i -lt 30 ]; do sleep 0.1; i=$((i+1)); done
 pkill -9 -a -x KoEnJa 2>/dev/null || true
 i=0; while pgrep -a -x KoEnJa >/dev/null && [ $i -lt 30 ]; do sleep 0.1; i=$((i+1)); done
+# The new copy's --register also puts KoEnJa Settings.app into an Applications folder.
 "$app/Contents/MacOS/KoEnJa" --register ||
   echo "KoEnJa is installed but couldn't register; log out and back in once." >&2
 killall TextInputMenuAgent 2>/dev/null || true

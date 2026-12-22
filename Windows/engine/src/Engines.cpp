@@ -37,7 +37,8 @@ std::unique_ptr<InputSession> Engines::makeSession(const std::vector<Language>& 
                                                      heuristic->segmenter != nullptr, std::move(dictionaryFile));
     // Kana while typing, candidates in the bar above, as on the system's Japanese keyboard
     // (live conversion off by default: it guessed whole phrases wrong, はなしま → 話魔).
-    auto session = std::make_unique<InputSession>(engine, std::move(converter), heuristic->japanese != nullptr, liveConversion, returnConfirmsOnly);
+    auto session = std::make_unique<InputSession>(engine, std::move(converter), heuristic->japanese != nullptr, liveConversion, returnConfirmsOnly,
+                                                  std::find(order.begin(), order.end(), Language::KOREAN) != order.end());
     session->fullWidthDigits = fullWidthDigits;
     session->fullWidthSpace = fullWidthSpace;
     return session;

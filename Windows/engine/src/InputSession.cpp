@@ -86,8 +86,8 @@ InputSession::Committed InputSession::Committed::withoutBoundary() const {
 }
 
 InputSession::InputSession(std::shared_ptr<DictionaryEngine> engine, std::shared_ptr<JapaneseConverter> converter,
-                           bool japaneseEnabled, bool liveConversion, bool returnConfirmsOnly)
-    : engine(std::move(engine)), converter(std::move(converter)), japaneseEnabled(japaneseEnabled),
+                           bool japaneseEnabled, bool liveConversion, bool returnConfirmsOnly, bool koreanEnabled)
+    : engine(std::move(engine)), converter(std::move(converter)), japaneseEnabled(japaneseEnabled), koreanEnabled(koreanEnabled),
       liveConversion(liveConversion), returnConfirmsOnly(returnConfirmsOnly) {
     if (japaneseEnabled && JapaneseModel::shared()) {
         segmenter = std::make_shared<JapaneseSegmenter>(EnglishModel::shared(), *JapaneseModel::shared());
@@ -95,6 +95,12 @@ InputSession::InputSession(std::shared_ptr<DictionaryEngine> engine, std::shared
 }
 
 bool InputSession::digitsFullWidth() const { return japaneseEnabled && fullWidthDigits && policy.fullWidth; }
+
+bool InputSession::typesSebeolsik() const { return koreanEnabled && isSebeolsik(); }
+
+DecisionContext InputSession::context(std::optional<Language> previous, bool partial, std::optional<Language> earlier) const {
+    return DecisionContext{previous, partial, std::nullopt, earlier, koreanEnabled};
+}
 
 void InputSession::setPreviousLanguage(std::optional<Language> value) {
     previousLanguage = value;
@@ -158,7 +164,7 @@ std::u16string CapsLockClient::lowercase(std::u16string text) {
 }
 
 bool InputSession::printableContinuesWord(char16_t ch, TextClient& client) {
-    return (keys.empty() || !inURLRun) &&
+    return typesSebeolsik() && (keys.empty() || !inURLRun) &&
            Sebeolsik::continuesWord(keys, ch, afterDigit, [](char16_t s) { return koreanModel().knowsSyllableIncludingRare(s); }) &&
            !hasURLMarker(run(client));
 }
@@ -185,7 +191,7 @@ bool InputSession::handle(Key key, TextClient& client) {
     // On 3-set a key with a digit or symbol there (⇧B ?, ⇧/ !, ⇧L 3, [ () types it right after
     // a Korean word and after the symbols that follow one; anywhere else it is QWERTY's (Bob),
     // also after Hangul with stray jamo (kgb, 그ㅜ), which isn't a word.
-    if (isSebeolsik() && (key.kind == Kind::Letter || key.kind == Kind::Printable) && !inURLRun) {
+    if (typesSebeolsik() && (key.kind == Kind::Letter || key.kind == Kind::Printable) && !inURLRun) {
         auto symbol = Sebeolsik::symbol(key.ch);
         if (symbol && (keys.empty() ? inKoreanSymbols : currentLanguage() == Language::KOREAN && readsAsKoreanWord())) {
             typeKoreanSymbol(*symbol, key.ch, client);
@@ -225,7 +231,7 @@ bool InputSession::handle(Key key, TextClient& client) {
         case Kind::Letter: {
             // A symbol on its own is confirmed by the next word, which is judged by itself.
             if (!keys.empty() && all(keys, [](char16_t c) { return RomajiComposer::symbols().count(c) > 0; }) &&
-                !(isSebeolsik() && all(keys, [](char16_t c) { return Sebeolsik::jamo(c).has_value(); }))) {
+                !(typesSebeolsik() && all(keys, [](char16_t c) { return Sebeolsik::jamo(c).has_value(); }))) {
                 commit(&client); // (3-set's ; is ㅂ, a word on its way)
                 client.keyTextBegins();
             }
@@ -238,7 +244,7 @@ bool InputSession::handle(Key key, TextClient& client) {
                 auto cursor = client.selectedRange();
                 afterNumberInJapanese = japaneseEnabled && previousLanguage == Language::JAPANESE
                     && passedRun && !passedRun->first.empty() && isNumber(passedRun->first.back())
-                    && cursor.location != TextRange::NOT_FOUND && passedRunRange(cursor.location, client).has_value();
+                    && cursor.found() && passedRunRange(cursor.location, client).has_value();
                 auto before = run(client);
                 inURLRun = hasURLMarker(before);
                 startsAfterHangul = before.empty() || isHangul(before.back());
@@ -291,7 +297,10 @@ bool InputSession::handle(Key key, TextClient& client) {
             }
             // Cycle from what the user sees.
             Language shown = forced ? *forced : pinned ? *pinned : previewLanguage ? *previewLanguage : decide(true).language;
-            Language next = nextLanguage(shown, keys, japaneseEnabled, engineSplits(keys));
+            Language next = nextLanguage(shown, keys, japaneseEnabled, engineSplits(keys), koreanEnabled);
+            // The only reading there is (English, with Korean and Japanese off): nothing changed, so
+            // nothing is corrected, and a word remembered for where Korean is on stays so.
+            if (next == shown) return true;
             forced = next;
             pinned.reset();
             forcedByUser = true;
@@ -364,7 +373,7 @@ bool InputSession::handle(Key key, TextClient& client) {
                 return true;
             }
             auto marked = client.markedRange();
-            int location = marked.location != TextRange::NOT_FOUND ? marked.location : client.selectedRange().location;
+            int location = marked.found() ? marked.location : client.selectedRange().location;
             auto previous = previousLanguage;
             passedRun.reset();
             auto word = finishWord();
@@ -374,7 +383,7 @@ bool InputSession::handle(Key key, TextClient& client) {
             lastCommit = Committed{word.keys, word.decided, word.language, word.language, word.text + ch, std::u16string(1, ch),
                                    location, previous, !inURLRun};
             noteRun(word.text + ch);
-            afterKoreanSymbol = isSebeolsik() && sentenceLanguage(word.language) == Language::KOREAN && ch != u' ' && !inURLRun;
+            afterKoreanSymbol = typesSebeolsik() && sentenceLanguage(word.language) == Language::KOREAN && ch != u' ' && !inURLRun;
             return false;
         }
 
@@ -423,7 +432,7 @@ void InputSession::commit(TextClient* client) {
         if (client) client->insertText(display, std::nullopt);
         noteRun(display);
         noteBrackets(display);
-        if (converter) converter->learn(conversion->current(), conversion->kana);
+        learnConversion(conversion->current(), conversion->kana);
         conversion.reset();
         keys = u"";
         pushSentenceLanguage(Language::JAPANESE);
@@ -454,7 +463,7 @@ void InputSession::typeKoreanSymbol(char16_t symbol, char16_t typed, TextClient&
         return;
     }
     auto marked = client.markedRange();
-    int location = marked.location != TextRange::NOT_FOUND ? marked.location : client.selectedRange().location;
+    int location = marked.found() ? marked.location : client.selectedRange().location;
     auto previous = previousLanguage;
     auto word = finishWord();
     auto text = word.text + symbol;
@@ -526,7 +535,7 @@ std::u16string InputSession::run(TextClient& client) {
     runKnown = true;
     auto marked = client.markedRange(), cursor = client.selectedRange();
     // Up to the word being typed, if there is one on screen.
-    int end = marked.location != TextRange::NOT_FOUND ? marked.location : cursor.length == 0 ? cursor.location : TextRange::NOT_FOUND;
+    int end = marked.found() ? marked.location : cursor.length == 0 && cursor.found() ? cursor.location : TextRange::NOT_FOUND;
     if (end == TextRange::NOT_FOUND) return runText;
     int start = std::max(0, end - RUN_LOOK_BEHIND);
     auto before = client.text(TextRange{start, end - start});
@@ -584,7 +593,7 @@ void InputSession::startSymbol(const std::u16string& symbol, TextClient& client,
 void InputSession::notePassed(char16_t ch, TextClient& client) {
     auto cursor = client.selectedRange();
     if (!(japaneseEnabled && policy.fullWidth && isAscii(ch) && (isNumber(ch) || RomajiComposer::symbols().count(ch)) &&
-          cursor.location != TextRange::NOT_FOUND && cursor.length == 0)) {
+          cursor.found() && cursor.length == 0)) {
         passedRun.reset();
         return;
     }
@@ -607,7 +616,7 @@ std::optional<TextRange> InputSession::passedRunRange(int end, TextClient& clien
 std::optional<std::pair<std::u16string, TextRange>> InputSession::passedRunBeforeCaret(TextClient& client) {
     auto cursor = client.selectedRange();
     if (!passedRun) return std::nullopt;
-    if (!japaneseEnabled || conversion || cursor.location == TextRange::NOT_FOUND || cursor.length != 0) return std::nullopt;
+    if (!japaneseEnabled || conversion || !cursor.found() || cursor.length != 0) return std::nullopt;
     auto range = passedRunRange(cursor.location, client);
     if (!range) return std::nullopt;
     return std::pair(passedRun->first, *range);
@@ -636,7 +645,7 @@ void InputSession::noteBrackets(const std::u16string& text) {
  *  utf-8 whole). So does a single letter shown as a jamo (h2o, l10n: not ㅗ2お). Not in Japanese,
  *  whose marks are its own (`belongsToJapanesePhrase`), nor on 3-set, whose digit keys are jamo. */
 bool InputSession::keepsInWord(char16_t ch) {
-    if (!SplittingEngine::joinsWord(ch) || isSebeolsik() || keys.empty() || !isLetter(keys[0])) return false;
+    if (!SplittingEngine::joinsWord(ch) || typesSebeolsik() || keys.empty() || !isLetter(keys[0])) return false;
     if (keys.size() == 1 && !forced) return true;
     auto shown = forced ? forced : pinned ? pinned : previewLanguage;
     if (!shown) return false;
@@ -678,8 +687,7 @@ bool InputSession::belongsToJapanesePhrase(char16_t ch) {
     // An English word before the mark keeps it English (to-do, co-op); ra-men isn't one.
     if (!(!forced && (ch == u'-' || ch == u'\'') && previewLanguage == Language::ENGLISH &&
           !EnglishModel::shared().isKnownWord(keys) && RomajiComposer::compose(keys, true).strayLetters == 0)) return false;
-    DecisionContext context{previousLanguage, true, std::nullopt, earlierLanguage()};
-    return engine->decide(keys + ch, context).language == Language::JAPANESE;
+    return engine->decide(keys + ch, context(previousLanguage, true, earlierLanguage())).language == Language::JAPANESE;
 }
 
 /** A pending z joins a mark only after a finished Japanese word of at least two morae. */
@@ -689,16 +697,20 @@ bool InputSession::zMarkJoins(char16_t ch, const RomajiComposer::Result& kana) {
     auto front = dropLast(keys, 1);
     auto composed = RomajiComposer::compose(front);
     if (composed.strayLetters != 0 || composed.morae() < 2) return false;
-    DecisionContext context{previousLanguage, false, std::nullopt, earlierLanguage()};
-    return engine->decide(front, context).language == Language::JAPANESE;
+    return engine->decide(front, context(previousLanguage, false, earlierLanguage())).language == Language::JAPANESE;
 }
 
 /** The Korean or Japanese reading of the keys that is a text replacement shortcut (주소, ㅈㅅ,
  *  よろ), unless the user taught the engine otherwise for these keys. English shortcuts are left
  *  to the engine: "go" may be one, and still be ご in a Japanese sentence. */
 std::optional<std::pair<Language, std::u16string>> InputSession::shortcutReading(bool partial) {
-    if (replacements.empty() || keys.empty() || engine->learned().count(keys)) return std::nullopt;
-    if (auto h = hangul(); h && replacements.count(*h)) return std::pair(Language::KOREAN, *h);
+    if (replacements.empty() || keys.empty()) return std::nullopt;
+    // One remembered as Korean is no reading with Korean off, as in `DictionaryEngine::decide`.
+    auto learned = engine->learned();
+    auto remembered = learned.find(keys);
+    if (remembered != learned.end() &&
+        !(!koreanEnabled && (remembered->second == Language::KOREAN || remembered->second == Language::MIXED))) return std::nullopt;
+    if (koreanEnabled) if (auto h = hangul(); h && replacements.count(*h)) return std::pair(Language::KOREAN, *h);
     if (japaneseEnabled) {
         auto kana = RomajiComposer::compose(keys, partial);
         if (kana.isClean() && replacements.count(kana.text)) return std::pair(Language::JAPANESE, kana.text);
@@ -854,8 +866,14 @@ std::u16string InputSession::committedJapanese() {
     if (!isLive() || !converter || kana.empty()) return reading;
     auto candidate = liveCandidate(kana);
     if (!candidate) return reading;
-    converter->learn(*candidate, kana);
+    learnConversion(*candidate, kana);
     return candidate->text + letters;
+}
+
+/** The converter learns a candidate that went in. Not a text replacement's phrase: it would stay a
+ *  candidate, written in plain text, after the user takes the replacement away. */
+void InputSession::learnConversion(const ConversionCandidate& candidate, const std::u16string& kana) {
+    if (converter && !candidate.isReplacement) converter->learn(candidate, kana);
 }
 
 void InputSession::startConversion(TextClient& client) {
@@ -875,7 +893,7 @@ void InputSession::startConversion(TextClient& client) {
     auto marked = client.markedRange();
     std::optional<TextRange> prefixRange;
     auto run = passedRun;
-    if (marked.location != TextRange::NOT_FOUND && run && !run->first.empty() && isNumber(run->first.back()) &&
+    if (marked.found() && run && !run->first.empty() && isNumber(run->first.back()) &&
         all(run->first, isNumberCharacter)) {
         if (auto range = passedRunRange(marked.location, client)) {
             prefixRange = TextRange{range->location, range->length + marked.length};
@@ -901,7 +919,7 @@ void InputSession::startConversion(TextClient& client) {
         };
         std::vector<ConversionCandidate> merged;
         for (size_t i = 0; i < at; i++) if (!isPhrase(candidates[i])) merged.push_back(candidates[i]);
-        for (auto& phrase : phrases->second) merged.push_back({phrase, int(kana.size())});
+        for (auto& phrase : phrases->second) merged.push_back({phrase, int(kana.size()), false, true});
         for (size_t i = at; i < candidates.size(); i++) if (!isPhrase(candidates[i])) merged.push_back(candidates[i]);
         candidates = std::move(merged);
     }
@@ -1094,7 +1112,7 @@ void InputSession::commitCandidate(TextClient& client) {
     if (!conversion || !converter) return;
     const Conversion current = *conversion;
     auto candidate = current.current();
-    converter->learn(candidate, current.kana);
+    learnConversion(candidate, current.kana);
     client.insertText(candidate.text, std::nullopt);
     noteRun(candidate.text);
     noteBrackets(candidate.text);
@@ -1149,7 +1167,7 @@ Decision InputSession::decide(bool partial) {
         Decision decision{Language::ENGLISH, 1.0, keys, u"inside a URL or path"};
         // REA: a case particle glued to the last part of an address is still Korean
         // (netmaru@gmail.comdmfh is netmaru@gmail.com으로), as before the URL run.
-        if (!runText.empty() && runText.back() == u'.') {
+        if (koreanEnabled && !runText.empty() && runText.back() == u'.') {
             auto mixed = MixedWord::split(keys);
             if (mixed && all(mixed->english, isLetter) && MixedWord::singleLetterParticles().count(mixed->korean)) {
                 decision = Decision{Language::MIXED, 1.0, mixed->text(), u"address + particle"};
@@ -1175,25 +1193,25 @@ Decision InputSession::decide(bool partial) {
         return decision;
     }
     // 3-set's 0 is ㅋ: after Korean, 0000 is ㅋㅋㅋㅋ (a number to the engine, which a switch key gives).
-    if (isSebeolsik() && previousLanguage == Language::KOREAN && startsAfterHangul && Sebeolsik::isLaughter(keys)) {
+    if (typesSebeolsik() && previousLanguage == Language::KOREAN && startsAfterHangul && Sebeolsik::isLaughter(keys)) {
         keptEnglishByStrict = false;
         auto composed = HangulComposer::compose(keys);
         Decision decision{Language::KOREAN, SplittingEngine::CONFIDENCE, composed ? composed->text() : keys, u"ㅋ on 3-set's 0 after Korean"};
         lastTrace = Trace{keys, previousLanguage, decision, partial};
         return decision;
     }
-    auto d = engine->decide(keys, DecisionContext{previousLanguage, partial, std::nullopt, earlierLanguage()});
+    auto d = engine->decide(keys, context(previousLanguage, partial, earlierLanguage()));
     // A word learned as Japanese while Japanese was on: with it off, the engine without what
     // was learned decides it (sushi stays sushi, not すし). Turned on again, it is learned again.
     if (d.language == Language::JAPANESE && !japaneseEnabled) {
-        d = engine->base->decide(keys, DecisionContext{previousLanguage, partial, std::nullopt, earlierLanguage()});
+        d = engine->base->decide(keys, context(previousLanguage, partial, earlierLanguage()));
     }
     // While typing, a consonant at the end may still be waiting for its vowel, which keeps
     // Japanese close and a Korean word under a Strict app's threshold until the word ends
     // (qud: 0.60 while typed, 0.98 at Space). The word as it would go in now decides, so the
     // preview shows what Space commits (병), not English that turns Korean on Space.
     if (partial && d.language == Language::KOREAN && d.confidence < policy.conversionThreshold) {
-        auto now = engine->decide(keys, DecisionContext{previousLanguage, false, std::nullopt, earlierLanguage()});
+        auto now = engine->decide(keys, context(previousLanguage, false, earlierLanguage()));
         if (now.language == Language::KOREAN && now.confidence >= policy.conversionThreshold) d = now;
     }
     // Typed with Caps Lock, keys that are loose jamo throughout, two or more, are an acronym
@@ -1250,7 +1268,7 @@ std::pair<Language, Decision> InputSession::committedDecision() {
 /** Reuse the decision's split so preview and commit render the same mixed word. */
 std::u16string InputSession::mixedReading(const std::u16string& keys, const Decision* decision) {
     if (decision && decision->language == Language::MIXED) return decision->output;
-    auto decided = engine->decide(keys, DecisionContext{});
+    auto decided = engine->decide(keys, context(std::nullopt, false));
     if (decided.language == Language::MIXED) return decided.output;
     auto mixed = MixedWord::split(keys);
     return mixed ? mixed->text() : keys;
@@ -1326,13 +1344,13 @@ void InputSession::show(const std::u16string& text, TextClient& client) { client
  *  engine is sure is Japanese, the Korean goes in as typed and the rest carries on as its own
  *  word (live conversion and Space for candidates when it's Japanese: 이력履歴). */
 void InputSession::splitOffKoreanBeforeOther(TextClient& client) {
-    if (keys.size() < 7) return;
+    if (!koreanEnabled || keys.size() < 7) return;
     auto whole = HangulComposer::compose(keys);
     if (!whole || !whole->isBroken() ||
         // Only what reads as Korean on its own: a Japanese phrase whose start happens to
         // spell Hangul (chanwo…, 초무をころした) stays whole. Judged without context, since
         // right after Japanese everything leans Japanese.
-        engine->decide(keys, DecisionContext{std::nullopt, true}).language != Language::KOREAN) return;
+        engine->decide(keys, context(std::nullopt, true)).language != Language::KOREAN) return;
     for (size_t cut = 4; cut <= keys.size() - 3; cut++) {
         auto front = keys.substr(0, cut);
         auto back = keys.substr(cut);
@@ -1357,7 +1375,7 @@ void InputSession::splitOffKoreanBeforeOther(TextClient& client) {
 /** A known English word, one with a Korean particle (google에서), or romaji the engine is
  *  sure is Japanese (no word starts with っ or ん: that cut takes a letter from the Korean). */
 bool InputSession::isOtherLanguageWord(const std::u16string& keys) {
-    auto decision = engine->decide(keys, DecisionContext{Language::KOREAN, true});
+    auto decision = engine->decide(keys, context(Language::KOREAN, true));
     switch (decision.language) {
         case Language::ENGLISH: return keys.size() >= 3 && EnglishModel::shared().isKnownWord(keys);
         case Language::MIXED: return true;
@@ -1376,7 +1394,7 @@ bool InputSession::isOtherLanguageWord(const std::u16string& keys) {
  *  part is a particle or two ordinary syllables, the Japanese goes in (kanji with live
  *  conversion) and the rest carries on as Korean, so 를요, 에서 or 도시락은 can follow. */
 void InputSession::splitOffJapaneseBeforeKorean(TextClient& client) {
-    if (!japaneseEnabled || keys.size() < 5) return;
+    if (!japaneseEnabled || !koreanEnabled || keys.size() < 5) return;
     auto whole = HangulComposer::compose(keys);
     if (!(whole ? whole->isBroken() : true) ||
         // Keys that still spell romaji are more Japanese (kyouhago is きょうはご, not きょうは해).
@@ -1395,7 +1413,7 @@ void InputSession::splitOffJapaneseBeforeKorean(TextClient& client) {
         if (!RomajiComposer::compose(front).isClean()) continue;
         // Not an English word with a particle (linderman isn't linで그무).
         if (segmenter && segmenter->englishWithParticle(front)) continue;
-        auto decision = engine->decide(front, DecisionContext{previousLanguage, false, std::nullopt, earlierLanguage()});
+        auto decision = engine->decide(front, context(previousLanguage, false, earlierLanguage()));
         if (decision.language != Language::JAPANESE || decision.confidence < 0.9) continue;
         keys = front;
         auto japanese = committedJapanese();
@@ -1549,22 +1567,27 @@ void InputSession::learnSwitchBeforeMore() {
 void InputSession::record(const std::u16string& keys, Language language, Language engineChoice) {
     if (lastRecorded && lastRecorded->first == keys && lastRecorded->second == language) return;
     lastRecorded = {keys, language};
-    engine->learn(keys, language, engineChoice);
+    engine->learn(keys, language, engineChoice, koreanEnabled, japaneseEnabled);
 }
 
 /** Whether the keys have a split reading to cycle to: the engine's (x에, hello월드), which the
  *  particle split alone doesn't find. */
 bool InputSession::engineSplits(const std::u16string& keys) { return engine->render(keys, Language::MIXED) != keys; }
 
+/** Whether nothing is selected and the caret is where [range] ends. False where either place isn't
+ *  known (NOT_FOUND, or `[-1, 0]` from Windows' text service for a field that doesn't say). */
+static bool isCaret(TextRange caret, TextRange range) {
+    return caret.found() && range.found() && caret.length == 0 && caret.location == range.end();
+}
+
 /** Replaces a just-committed word with its next rendering, but only if the caret
  *  still sits right after it and the text there is what we inserted. */
 std::optional<InputSession::Committed> InputSession::cycle(const Committed& commit, TextClient& client) {
     TextRange range{commit.location, int(commit.text.size())};
     auto cursor = client.selectedRange();
-    if (cursor.location == TextRange::NOT_FOUND || cursor.length != 0 || cursor.location != range.end() ||
-        client.text(range) != commit.text) return std::nullopt;
+    if (!isCaret(cursor, range) || client.text(range) != commit.text) return std::nullopt;
 
-    Language language = nextLanguage(commit.language, commit.keys, japaneseEnabled, engineSplits(commit.keys));
+    Language language = nextLanguage(commit.language, commit.keys, japaneseEnabled, engineSplits(commit.keys), koreanEnabled);
     auto reading = language == Language::JAPANESE ? JapaneseSegmenter::reading(commit.keys, segmenter.get())
                                                   : engine->render(commit.keys, language);
     auto text = reading + commit.boundaryIn(language);

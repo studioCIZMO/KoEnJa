@@ -1,4 +1,5 @@
 import SeamtypeCore
+import Carbon
 import Cocoa
 import SwiftUI
 
@@ -42,6 +43,27 @@ enum SettingsTab: String, CaseIterable, Identifiable {
 enum SettingsLauncher {
     static let showTab = Notification.Name("com.cizmo.inputmethod.KoEnJa.showSettings")
 
+    /// Whether this process is the one to show the window: opened twice at once (the input menu and
+    /// Araso Settings.app), the second can't see yet that the first will have one. A lock on this
+    /// copy's own executable, held until the process ends, so a development build has another.
+    static func claimWindow() -> Bool {
+        guard let path = Bundle.main.executablePath else { return true }
+        let file = Darwin.open(path, O_RDONLY | O_CLOEXEC)
+        guard file >= 0 else { return true }
+        return flock(file, LOCK_EX | LOCK_NB) == 0 || errno != EWOULDBLOCK
+    }
+
+    /// Hands `tab` (nil: the one it shows) to the process that has the window, and quits.
+    static func showOther(tab: SettingsTab?) -> Never {
+        DistributedNotificationCenter.default().postNotificationName(showTab, object: tab?.rawValue,
+                                                                    userInfo: nil, deliverImmediately: true)
+        // Not regular yet, it is still starting and comes to the front by itself.
+        NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "")
+            .first { $0.activationPolicy == .regular && $0.processIdentifier != ProcessInfo.processInfo.processIdentifier }?
+            .activate()
+        exit(0)
+    }
+
     /// Brings the open settings window to `tab`, or starts one.
     static func open(tab: SettingsTab) {
         let me = ProcessInfo.processInfo.processIdentifier
@@ -79,11 +101,20 @@ enum AppName {
 // MARK: - App
 
 @MainActor
-func runSettingsApp(tab: SettingsTab) -> Never {
+func runSettingsApp(tab: SettingsTab?) -> Never {
     let app = NSApplication.shared
-    app.setActivationPolicy(.regular)
-    let model = SettingsModel(tab: tab)
+    let model = SettingsModel(tab: tab ?? .general)
     let window = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(model: model)))
+    DistributedNotificationCenter.default().addObserver(forName: SettingsLauncher.showTab, object: nil, queue: .main) { note in
+        let tab = (note.object as? String).flatMap(SettingsTab.init(rawValue:))
+        MainActor.assumeIsolated {
+            if let tab { model.tab = tab }
+            window.makeKeyAndOrderFront(nil)
+        }
+    }
+    // After the observer above: whoever finds the lock taken knows the other process hears it.
+    if !SettingsLauncher.claimWindow() { SettingsLauncher.showOther(tab: tab) }
+    app.setActivationPolicy(.regular)
     window.title = L("KoEnJa Settings")
     window.styleMask = [.titled, .closable, .miniaturizable, .fullSizeContentView]
     // The sidebar and panes paint the whole window; the title bar is just the traffic lights.
@@ -107,13 +138,6 @@ func runSettingsApp(tab: SettingsTab) -> Never {
             Localization.language = chosen // @Published sends before the model's didSet sets it
             window.title = L("KoEnJa Settings")
             app.mainMenu = SettingsAppDelegate.mainMenu()
-        }
-    }
-    DistributedNotificationCenter.default().addObserver(forName: SettingsLauncher.showTab, object: nil, queue: .main) { note in
-        let tab = (note.object as? String).flatMap(SettingsTab.init(rawValue:))
-        MainActor.assumeIsolated {
-            if let tab { model.tab = tab }
-            window.makeKeyAndOrderFront(nil)
         }
     }
     // The input menu may have changed things while the window was in the background, or in
@@ -178,6 +202,10 @@ final class SettingsModel: ObservableObject {
     @Published private(set) var apps: [AppRow] = []
     /// Japanese on under Languages or in an app of its own: its options apply then.
     var japaneseUsed: Bool { settings.japanese || apps.contains { $0.entry.japanese == true } }
+    /// Korean the same way: its layout and typo fixes apply then.
+    var koreanUsed: Bool { settings.korean || apps.contains { $0.entry.korean == true } }
+    /// The switch keys of the default and of every app with its own: the pause key can't be one.
+    var allSwitchKeys: Set<SwitchKey> { apps.reduce(into: defaultPolicy.switchKeys) { $0.formUnion($1.entry.switchKeys ?? []) } }
     /// dictionary.json: the user's words first, then learned ones, each by keys.
     @Published private(set) var entries: [UserDictionary.Entry] = []
 
@@ -469,6 +497,33 @@ private extension View {
 
 // MARK: - General
 
+/// Until Araso is one of the input sources (the window opens without it, from Araso Settings.app):
+/// that it can't type yet, and the way to System Settings, where only the user can add it.
+private struct AddSourceCard: View {
+    @State private var added = ArasoSource.isAdded
+
+    var body: some View {
+        Group {
+            if !added {
+                SeamCard {
+                    SeamRow(title: L("Add KoEnJa to your input sources"),
+                            detail: L("Under Input Sources, Edit… → + → Korean → KoEnJa. If it isn't listed, log out and back in once.")) {
+                        Button(L("Open Keyboard Settings…")) { ArasoSource.openKeyboardSettings() }
+                            .buttonStyle(.borderedProminent)
+                    }
+                }
+            }
+        }
+        .onReceive(DistributedNotificationCenter.default().publisher(
+            for: Notification.Name(kTISNotifyEnabledKeyboardInputSourcesChanged as String))) { _ in
+            added = ArasoSource.isAdded
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            added = ArasoSource.isAdded
+        }
+    }
+}
+
 private struct GeneralPane: View {
     @ObservedObject var model: SettingsModel
     @State private var confirmKanji = false
@@ -479,13 +534,17 @@ private struct GeneralPane: View {
 
     var body: some View {
         Pane(tab: .general) {
+            AddSourceCard()
             SeamCard {
                 // The whole input method's on/off: it is the "*" policy, which apps can override.
                 SeamToggleRow(title: L("Convert words"),
                               detail: L("Off: keys go to the app as typed, as with the ABC layout. Apps can differ, under Apps."),
                               isOn: Binding(get: { model.defaultPolicy.enabled },
                                             set: { value in model.setDefault { $0.enabled = value } }))
-                SeamRow(title: L("Korean · English")) {
+                SeamToggleRow(title: L("Korean"),
+                              detail: L("Off: no word is taken as Korean."),
+                              isOn: binding(\.korean))
+                SeamRow(title: L("English")) {
                     Text(L("Always on")).font(.system(size: 13)).foregroundStyle(Seam.ink3)
                 }
                 SeamToggleRow(title: L("Japanese"),
@@ -514,7 +573,7 @@ private struct GeneralPane: View {
                                                                  set: { model.set(\.priorityKey, $0) })) {
                         Text(L("Off")).tag(PauseKey.Tap?.none)
                         ForEach(PauseKey.Tap.allCases.filter { model.settings.pauseKey != .tap($0) }, id: \.self) { tap in
-                            let switches = tap.switchKey.map(model.defaultPolicy.switchKeys.contains) ?? false
+                            let switches = model.defaultPolicy.switchKeys.contains(tap.switchKey)
                             Text(switches ? L("%@ — instead of switching languages", PauseKey.tap(tap).title) : PauseKey.tap(tap).title)
                                 .tag(PauseKey.Tap?.some(tap))
                         }
@@ -526,7 +585,8 @@ private struct GeneralPane: View {
             // The layouts together: each language reads every key through its own.
             SeamCard(title: L("Layouts")) {
                 SeamRow(title: L("Hangul"),
-                        detail: L("3-set types jamo on the digit and symbol keys too; a number on its own stays a number.")) {
+                        detail: model.koreanUsed ? L("3-set types jamo on the digit and symbol keys too; a number on its own stays a number.")
+                            : L("Used with Korean on.")) {
                     Picker(L("Hangul"), selection: Binding(get: { model.settings.koreanLayout },
                                                            set: { model.set(\.koreanLayout, $0) })) {
                         Text(L("2-set")).tag(KoreanLayout.dubeolsik)
@@ -535,6 +595,7 @@ private struct GeneralPane: View {
                     }
                     .labelsHidden()
                     .fixedSize()
+                    .disabled(!model.koreanUsed)
                 }
                 SeamRow(title: L("English letters")) {
                     Picker(L("English letters"), selection: Binding(get: { model.settings.latinLayout },
@@ -600,8 +661,7 @@ private struct GeneralPane: View {
 private struct KeysPane: View {
     @ObservedObject var model: SettingsModel
     @State private var showInfo = false
-    /// Why the key just typed for the pause shortcut can't be one, under the row's description.
-    @State private var pauseProblem: String?
+    @StateObject private var pauseRecorder = ShortcutRecorder()
 
     private func binding(_ key: WritableKeyPath<SeamtypeCore.Settings, Bool>) -> Binding<Bool> {
         Binding(get: { model.settings[keyPath: key] }, set: { model.set(key, $0) })
@@ -633,6 +693,10 @@ private struct KeysPane: View {
                     KeycapToggles(selection: model.defaultPolicy.switchKeys, taken: model.settings.pauseKey.switchKey) { key, on in
                         model.setDefault { if on { $0.switchKeys.insert(key) } else { $0.switchKeys.remove(key) } }
                     }
+                    RecordedSwitchKeys(selection: model.defaultPolicy.switchKeys, pauseKey: model.settings.pauseKey,
+                                       japanese: model.japaneseUsed) { key, on in
+                        model.setDefault { if on { $0.switchKeys.insert(key) } else { $0.switchKeys.remove(key) } }
+                    }
                     SwitchKeysStatus(keys: model.defaultPolicy.switchKeys)
                 }
                 .padding(.horizontal, 16).padding(.vertical, 14)
@@ -655,20 +719,17 @@ private struct KeysPane: View {
                         RowLabel(title: L("Pause"),
                                  detail: L("Keys go through as typed in that text field, for hjkl in terminal programs. Press it again to resume."))
                         Spacer(minLength: 8)
-                        PauseKeyPicker(selection: model.settings.pauseKey, switchKeys: model.defaultPolicy.switchKeys,
-                                       problem: $pauseProblem) {
+                        PauseKeyPicker(selection: model.settings.pauseKey, switchKeys: model.allSwitchKeys,
+                                       recorder: pauseRecorder) {
                             // KoEnJa: the pause key takes its key from the priority key.
                             if case .tap(let tap) = $0, tap == model.settings.priorityKey { model.set(\.priorityKey, nil) }
                             model.set(\.pauseKey, $0)
                         }
                     }
-                    if let pauseProblem {
-                        Label(pauseProblem, systemImage: "exclamationmark.triangle.fill")
-                            .font(.system(size: 12)).foregroundStyle(Seam.warning)
-                    }
+                    if let problem = pauseRecorder.problem { RecorderProblem(text: problem) }
                 }
                 .padding(.horizontal, 16).padding(.vertical, 12)
-                .animation(.snappy(duration: 0.2), value: pauseProblem)
+                .animation(.snappy(duration: 0.2), value: pauseRecorder.problem)
             }
         }
     }
@@ -678,24 +739,21 @@ private struct KeysPane: View {
 /// The recorder that replaces the pop-up keeps one width, so typing into it moves nothing.
 private struct PauseKeyPicker: View {
     let selection: PauseKey
-    /// The default's switch keys, which can't pause too.
+    /// The switch keys of the default and of every app, which can't pause too.
     let switchKeys: Set<SwitchKey>
-    @Binding var problem: String?
+    @ObservedObject var recorder: ShortcutRecorder
     let set: (PauseKey) -> Void
-    @State private var monitor: Any?
-
-    private static let width: CGFloat = 150
 
     var body: some View {
         Group {
-            if monitor != nil {
-                Recorder(problem: problem != nil) { stopRecording() }
+            if recorder.recording {
+                RecorderField(problem: recorder.problem != nil) { recorder.stop() }
             } else {
                 Menu {
                     choice(L("Off"), .off)
                     Divider()
                     ForEach(PauseKey.Tap.allCases, id: \.self) { tap in
-                        let taken = tap.switchKey.map(switchKeys.contains) ?? false
+                        let taken = switchKeys.contains(tap.switchKey)
                         // A disabled item can't show a tooltip: the reason goes in its title.
                         choice(taken ? L("%@ — switches languages", PauseKey.tap(tap).title) : PauseKey.tap(tap).title, .tap(tap))
                             .disabled(taken)
@@ -711,77 +769,24 @@ private struct PauseKeyPicker: View {
                 .fixedSize()
             }
         }
-        .onDisappear { stopRecording() }
-    }
-
-    /// Where a shortcut is being typed: a field with the focus ring, as macOS's own recorders.
-    private struct Recorder: View {
-        let problem: Bool
-        let cancel: () -> Void
-
-        var body: some View {
-            let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
-            HStack(spacing: 4) {
-                Text(L("Type a shortcut"))
-                    .foregroundStyle(problem ? Seam.warning : Seam.ink3)
-                    .lineLimit(1)
-                Spacer(minLength: 0)
-                Button(action: cancel) { Image(systemName: "xmark.circle.fill") }
-                    .buttonStyle(.borderless)
-                    .foregroundStyle(.secondary)
-                    .help(L("Cancel (Esc)"))
-                    .accessibilityLabel(L("Cancel"))
-            }
-            .padding(.leading, 8).padding(.trailing, 4)
-            .frame(width: PauseKeyPicker.width, height: 22)
-            .background(shape.fill(Seam.card))
-            .overlay(shape.strokeBorder(problem ? Seam.warning : Seam.blue, lineWidth: 2))
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel(L("Type a shortcut"))
-        }
+        .onDisappear { recorder.stop() }
+        .onChange(of: switchKeys) { _ in recorder.stop() } // checked as they were when recording started
     }
 
     private func choice(_ title: String, _ key: PauseKey) -> some View {
-        Toggle(title, isOn: Binding(get: { selection == key }, set: { if $0 { problem = nil; set(key) } }))
+        Toggle(title, isOn: Binding(get: { selection == key }, set: { if $0 { set(key) } }))
     }
 
     /// The next key typed in this window becomes the shortcut; Esc alone cancels.
     private func record() {
-        problem = nil
-        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            let modifiers = KeyModifiers(event.modifierFlags)
-            if event.keyCode == 53, modifiers.isEmpty {
-                stopRecording()
-                return nil
-            }
-            let shortcut = PauseKey.Shortcut(keyCode: event.keyCode, modifiers: modifiers, key: Self.keyName(event))
+        recorder.start(check: { shortcut in
             switch shortcut.problem(switchKeys: switchKeys) {
-            case .types?: problem = L("Add ⌘, ⌃ or ⌥: without one the key types. F-keys can go alone.")
-            case .arasos?: problem = L("%@ types hiragana or katakana.", shortcut.display)
-            case .switchKey?: problem = L("%@ switches a word's language. Turn that off first.", shortcut.display)
-            case nil:
-                problem = nil
-                set(.shortcut(shortcut))
-                stopRecording()
+            case .types?: return L("Add ⌘, ⌃ or ⌥: without one the key types. F-keys can go alone.")
+            case .arasos?: return L("%@ types hiragana or katakana.", shortcut.display)
+            case .switchKey?, .pauseKey?: return L("%@ switches a word's language. Turn that off first.", shortcut.display)
+            case nil: return nil
             }
-            return nil
-        }
-    }
-
-    private func stopRecording() {
-        if let monitor { NSEvent.removeMonitor(monitor) }
-        monitor = nil
-        problem = nil
-    }
-
-    /// The key as printed on it: "P", "F5", "Space", "←".
-    private static func keyName(_ event: NSEvent) -> String {
-        if let index = PauseKey.Shortcut.functionKeys.firstIndex(of: event.keyCode) { return "F\(index + 1)" }
-        let named: [UInt16: String] = [49: "Space", 36: "↩", 76: "⌤", 48: "⇥", 51: "⌫", 117: "⌦", 53: "⎋",
-                                       123: "←", 124: "→", 125: "↓", 126: "↑",
-                                       115: "↖", 119: "↘", 116: "⇞", 121: "⇟"]
-        if let name = named[event.keyCode] { return name }
-        return event.charactersIgnoringModifiers?.uppercased() ?? "#\(event.keyCode)"
+        }, done: set)
     }
 }
 
@@ -795,7 +800,7 @@ private struct SwitchKeysStatus: View {
             if keys.isEmpty {
                 Label(L("Nothing switches a word's language."), systemImage: "exclamationmark.triangle.fill")
                     .foregroundStyle(Seam.warning)
-            } else if keys.count == SwitchKey.allCases.count {
+            } else if keys.isSuperset(of: SwitchKey.offered) {
                 Text(L("All of these switch languages."))
                     .foregroundStyle(Seam.ink2)
             } else {
@@ -816,7 +821,7 @@ private struct SwitchKeysInfo: View {
         VStack(alignment: .leading, spacing: 12) {
             Text(L("Which key to choose")).font(.system(size: 14, weight: .bold)).foregroundStyle(Seam.ink)
             // Keycap and line side by side: stacked, the popover ran past the window's top.
-            ForEach(SwitchKey.allCases, id: \.self) { key in
+            ForEach(SwitchKey.choices(chosen), id: \.self) { key in
                 HStack(alignment: .firstTextBaseline, spacing: 12) {
                     Keycap(key: key, on: chosen.contains(key))
                         .frame(width: 118, alignment: .leading)
@@ -919,6 +924,7 @@ private struct AppRowView: View {
         var own: [(name: String, value: String)] = []
         if let value = row.entry.enabled { own.append((L("Convert words"), value ? L("On") : L("Off"))) }
         if let value = row.entry.conversionThreshold { own.append((L("Conversion"), Strictness.name(value))) }
+        if let value = row.entry.korean { own.append((L("Korean"), value ? L("On") : L("Off"))) }
         if let value = row.entry.japanese { own.append((L("Japanese"), value ? L("On") : L("Off"))) }
         // What applies, not only what the entry names: 0.1.8's escapeToApp changes the default's keys.
         let keys = row.entry.applied(to: defaultPolicy).switchKeys
@@ -987,7 +993,15 @@ private struct AppRowView: View {
                                 model.setEntry(for: row.id) { $0.conversionThreshold = value }
                             }
                         }
-                        // The default is the Languages tab's Japanese: an app can have it on or off whatever that says.
+                        // The default is the Languages tab's Korean and Japanese: an app can have each on or off whatever that says.
+                        Field(title: L("Korean"), inherited: row.entry.korean == nil) {
+                            FieldMenu(own: row.entry.korean.map { $0 ? L("On") : L("Off") },
+                                      inherited: model.settings.korean ? L("On") : L("Off"),
+                                      choices: [(L("On"), true), (L("Off"), false)]) { value in
+                                model.setEntry(for: row.id) { $0.korean = value }
+                            }
+                        }
+                        .help(L("Off: no word here is taken as Korean. On: Korean here even when it is off under Languages."))
                         Field(title: L("Japanese"), inherited: row.entry.japanese == nil) {
                             FieldMenu(own: row.entry.japanese.map { $0 ? L("On") : L("Off") },
                                       inherited: model.settings.japanese ? L("On") : L("Off"),
@@ -997,7 +1011,7 @@ private struct AppRowView: View {
                         }
                         .help(L("Off: words here are Korean or English only, as with Japanese off. On: Japanese here even when it is off under Languages."))
                         Field(title: L("Switch keys"), inherited: row.entry.switchKeys == nil && row.entry.applied(to: defaultPolicy).switchKeys == defaultPolicy.switchKeys) {
-                            SwitchKeysMenu(own: row.entry.switchKeys, taken: model.settings.pauseKey.switchKey,
+                            SwitchKeysMenu(own: row.entry.switchKeys, pauseKey: model.settings.pauseKey, japanese: model.japaneseUsed,
                                            effective: row.entry.applied(to: defaultPolicy).switchKeys,
                                            inherited: defaultPolicy.switchKeys) { value in
                                 model.setEntry(for: row.id) { entry in
@@ -1092,30 +1106,56 @@ private struct FieldMenu<Value>: View {
 /// changed one key at a time (the first change starts from what the app has now).
 private struct SwitchKeysMenu: View {
     let own: Set<SwitchKey>?
-    /// Taken by the pause key: can't be turned on.
-    let taken: SwitchKey?
+    let pauseKey: PauseKey
+    let japanese: Bool
     let effective: Set<SwitchKey>
     let inherited: Set<SwitchKey>
     let set: (Set<SwitchKey>?) -> Void
+    @StateObject private var recorder = ShortcutRecorder()
 
     private var followsDefault: Bool { own == nil && effective == inherited }
 
+    private func change(_ key: SwitchKey, on: Bool) {
+        var keys = own ?? effective
+        if on { keys.insert(key) } else { keys.remove(key) }
+        set(keys)
+    }
+
     var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if recorder.recording {
+                RecorderField(problem: recorder.problem != nil) { recorder.stop() }
+            } else {
+                menu
+            }
+            if let problem = recorder.problem {
+                RecorderProblem(text: problem)
+            } else if let own {
+                SystemShortcutNote(keys: own)
+                KanaKeyNote(keys: own, japanese: japanese)
+            }
+        }
+        .onDisappear { recorder.stop() }
+        // Recording checks keys against these, and adds to them, as they were when it started.
+        .onChange(of: pauseKey) { _ in recorder.stop() }
+        .onChange(of: japanese) { _ in recorder.stop() }
+        .onChange(of: effective) { _ in recorder.stop() }
+    }
+
+    private var menu: some View {
         Menu {
             // Checked while the app follows the default; choosing it drops the app's own keys,
             // and 0.1.8's escapeToApp, which makes `effective` differ with no keys of its own.
             Toggle(L("Default (%@)", SwitchKey.names(inherited)),
                    isOn: Binding(get: { followsDefault }, set: { if $0 { set(nil) } }))
             Divider()
-            ForEach(SwitchKey.allCases, id: \.self) { key in
-                Toggle(key.displayName, isOn: Binding(
-                    get: { (own ?? effective).contains(key) },
-                    set: { on in
-                        var keys = own ?? effective
-                        if on { keys.insert(key) } else { keys.remove(key) }
-                        set(keys)
-                    }))
-                    .disabled(key == taken && !(own ?? effective).contains(key))
+            ForEach(SwitchKey.choices(own ?? effective, inherited), id: \.self) { key in
+                Toggle(key.displayName, isOn: Binding(get: { (own ?? effective).contains(key) }, set: { change(key, on: $0) }))
+                    .disabled(!(own ?? effective).contains(key) && (key == pauseKey.switchKey || (japanese && key.typesKana)))
+            }
+            Divider()
+            Button(L("Choose Your Own…")) {
+                recorder.startSwitchKey(pauseKey: pauseKey, japanese: japanese) { change($0, on: true) }
             }
         } label: {
             // A menu's label shows only text.

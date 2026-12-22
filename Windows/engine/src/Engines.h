@@ -21,7 +21,8 @@ namespace Engines {
      *  ponytail: hand-picked; tune on held-out mixed text once there is some. */
     constexpr double RANK_STEP = 0.3;
 
-    /** [order]: the enabled languages, most used first; English is always there (the layout's own letters). */
+    /** [order]: the enabled languages, most used first; English is always there (the layout's own letters).
+     *  Without Korean in it, nothing reads as Korean in makeSession's session (`InputSession::koreanEnabled`). */
     std::shared_ptr<HeuristicEngine> makeHeuristic(const std::vector<Language>& order);
 
     std::unique_ptr<InputSession> makeSession(

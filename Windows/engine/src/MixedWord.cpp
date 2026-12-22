@@ -117,14 +117,14 @@ Decision SplittingEngine::decide(const std::u16string& keys, const DecisionConte
     auto previous = context.previousLanguage ? std::optional(sentenceLanguage(*context.previousLanguage)) : std::nullopt;
     auto earlier = context.earlierLanguage ? std::optional(sentenceLanguage(*context.earlierLanguage)) : std::nullopt;
     auto splitContext = previous == Language::KOREAN || earlier == Language::KOREAN ? std::optional(Language::KOREAN) : previous;
-    if (auto split = particles->split(keys, japanese != nullptr, splitContext)) {
+    if (auto split = particles->split(keys, japanese != nullptr, splitContext, context.korean)) {
         if (auto korean = std::get_if<ParticleSplitter::Korean>(&*split)) {
             return Decision{Language::MIXED, CONFIDENCE, korean->mixed.text(), u"split " + korean->mixed.english + u"+" + korean->mixed.korean};
         }
         auto& japanese = std::get<ParticleSplitter::Japanese>(*split);
         return Decision{Language::JAPANESE, CONFIDENCE, japanese.english + japanese.particle, u"split " + japanese.english + u"+" + japanese.particle};
     }
-    auto single = MixedWord::splitSingleLetter(keys);
+    auto single = context.korean ? MixedWord::splitSingleLetter(keys) : std::nullopt;
     if (single && !english.isKnownWord(keys) && !particles->readsAsKorean(keys)) {
         return Decision{Language::MIXED, CONFIDENCE, single->text(), u"split " + single->english + u"+" + single->korean};
     }
@@ -132,7 +132,7 @@ Decision SplittingEngine::decide(const std::u16string& keys, const DecisionConte
 }
 
 std::optional<Decision> SplittingEngine::decideJoined(const std::u16string& keys, const DecisionContext& context) {
-    if (isSebeolsik() || keys.empty() || !isLetter(keys[0]) || !any(keys, joinsWord)) return std::nullopt;
+    if ((context.korean && isSebeolsik()) || keys.empty() || !isLetter(keys[0]) || !any(keys, joinsWord)) return std::nullopt;
     auto baseDecision = base->decide(keys, context);
     // An English word before the mark keeps it English, as it did before the mark joined it
     // (five-o, woo-hoo), and so do English words throughout (to-do, co-op); a two-letter
@@ -165,14 +165,14 @@ std::optional<Decision> SplittingEngine::decideJoined(const std::u16string& keys
         if (!piece.letters) { output += piece.text; continue; }
         bool beforeDigit = index + 1 < pieces.size() && isNumber(pieces[index + 1].text.front());
         bool afterDigit = index > 0 && isNumber(pieces[index - 1].text.back());
-        if (readsAsKoreanPiece(piece.text, beforeDigit, afterDigit, previous == Language::ENGLISH, index == pieces.size() - 1)) {
+        if (context.korean && readsAsKoreanPiece(piece.text, beforeDigit, afterDigit, previous == Language::ENGLISH, index == pieces.size() - 1)) {
             output += HangulComposer::composeRuns(piece.text);
             hasKorean = true;
             previous = Language::KOREAN;
             // Only as sure as the letters alone are (as the word without the digit would go in),
             // so a Strict app keeps an unsure one English.
             if (index == 0) confidence = std::min(confidence, base->decide(piece.text, context).confidence);
-        } else if (auto split = index > 0 && index == pieces.size() - 1 ? particleAfter(piece.text) : std::nullopt) {
+        } else if (auto split = context.korean && index > 0 && index == pieces.size() - 1 ? particleAfter(piece.text) : std::nullopt) {
             // A particle ending the word after the last digit or mark, or one letter on (mp3 + 를,
             // k8s + 에: sdp; not mp3fmf-1); not an English word there (merry-go: not 해, heh-heh: not
             // 도), nor more of one (mani-pedi).

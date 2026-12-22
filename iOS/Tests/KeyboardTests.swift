@@ -48,6 +48,10 @@ final class KeyboardTests: XCTestCase {
         // Japanese left out: romaji stays out of kana.
         XCTAssertFalse(typed("watashiha ", [.korean, .english]).contains("わ"))
         XCTAssertEqual(typed("watashiha ", [.japanese, .english]).prefix(4), "わたしは")
+        // Korean left out: nothing reads as Korean, a particle after English neither.
+        XCTAssertEqual(typed("dkssudgktpdy ", [.japanese, .english]), "dkssudgktpdy ")
+        XCTAssertEqual(typed("githubdp ", [.japanese, .english]), "githubdp ")
+        XCTAssertEqual(typed("githubdp ", [.korean, .english]), "github에 ")
     }
 
     /// Seamtype's options reach the session: Return after a word only confirms it, or goes on.

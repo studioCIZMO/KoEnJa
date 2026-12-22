@@ -7,7 +7,10 @@ data class ConversionCandidate(
     val kanaCount: Int,
     /** A completion of the reading rather than a conversion of it: listed, never shown live. */
     val isPrediction: Boolean = false,
-)
+) {
+    /** A phrase of the user's text replacements: never learned ([InputSession.learnConversion]). Not compared. */
+    var isReplacement = false
+}
 
 /** Kana → kanji conversion: the :japanese module's dictionary converter on Android, fakes in tests. */
 interface JapaneseConverter {

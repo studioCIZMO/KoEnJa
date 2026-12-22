@@ -95,7 +95,9 @@ final class Runtime {
     }
 
     /// KoEnJa: the languages the priority key goes through, Japanese only when it is on.
-    var priorities: [Language] { settings.japanese ? [.korean, .english, .japanese] : [.korean, .english] }
+    var priorities: [Language] {
+        [.korean, .english, .japanese].filter { $0 == .english || ($0 == .korean ? settings.korean : settings.japanese) }
+    }
 
     /// KoEnJa: the priority key: the next language goes first. Returns it.
     func nextPriority() -> Language {
@@ -123,7 +125,8 @@ final class Runtime {
         let session = InputSession(engine: engine, policies: AppPolicies.load(),
                                    converter: converter,
                                    japaneseEnabled: settings.japanese, liveConversion: settings.liveConversion,
-                                   returnConfirmsOnly: settings.returnConfirmsOnly, fixSlips: settings.fixSlips)
+                                   returnConfirmsOnly: settings.returnConfirmsOnly, fixSlips: settings.fixSlips,
+                                   koreanEnabled: settings.korean)
         session.replacements = textReplacements
         session.fullWidthDigits = settings.fullWidthDigits
         session.fullWidthSpace = settings.fullWidthSpace

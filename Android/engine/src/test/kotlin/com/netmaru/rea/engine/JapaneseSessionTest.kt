@@ -34,6 +34,7 @@ class JapaneseSessionTest {
             "かわ" -> listOf(ConversionCandidate("ｶﾞ", 2), ConversionCandidate(kana, 2))
             "そら" -> listOf(ConversionCandidate("ｶﾞﾅ", 2), ConversionCandidate(kana, 2))
             "かず" -> (1..12).map { ConversionCandidate("数$it", 2) }
+            "しょう" -> listOf(ConversionCandidate(kana, 3), ConversionCandidate("翔", 3))
             else -> listOf(ConversionCandidate(kana, kana.length))
         }
         override fun learn(candidate: ConversionCandidate, kana: String) { learned += candidate.text }
@@ -169,6 +170,36 @@ class JapaneseSessionTest {
     @Test
     fun aNumberIsANumber() {
         assertEquals("a number", trilingual.decide("2026", DecisionContext()).explanation)
+    }
+
+    /** One character less its last is nothing: the conversion goes, and the next Delete is the app's. */
+    @Test
+    fun deleteOnAOneCharacterConversionTakesItAway() {
+        type("shou ")
+        session.handle(InputSession.Key.Down, field)
+        assertEquals("翔", field.text)
+        assertTrue(session.handle(InputSession.Key.Delete, field))
+        assertTrue(field.text.isEmpty() && field.marked.location == TextRange.NOT_FOUND)
+        assertTrue(session.conversion == null && session.keys.isEmpty())
+        assertFalse(session.handle(InputSession.Key.Delete, field)) // the app's again
+    }
+
+    /** A text replacement's phrase goes in without being learned, by Return and by typing on; a
+     *  conversion chosen from the same list is. */
+    @Test
+    fun aReplacementsPhraseIsntLearned() {
+        session.replacements = mapOf("しょう" to listOf("東京都港区"))
+        type("shou ")
+        assertEquals("東京都港区", field.text)
+        session.handle(InputSession.Key.Enter, field)
+        type("shou ")
+        session.commit(field)
+        assertEquals("東京都港区東京都港区", field.text)
+        assertTrue(converter.learned.isEmpty())
+        type("shou ")
+        session.handle(InputSession.Key.Down, field)
+        session.handle(InputSession.Key.Enter, field)
+        assertEquals(1, converter.learned.size)
     }
 
     @Test

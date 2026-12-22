@@ -18,6 +18,14 @@ codesign --verify --strict --deep "$app"
 # Not grep -q: with pipefail, grep closing the pipe early fails the pipeline.
 [[ $(codesign -dv "$app" 2>&1) == *"TeamIdentifier=N723QM4R64"* ]] || { echo "$app isn't signed by CIZMO" >&2; exit 1 }
 xcrun stapler validate "$app" >/dev/null || { echo "$app isn't notarized and stapled" >&2; exit 1 }
+# KoEnJa Settings is copied out of the bundle when installed, so it carries its own ticket (the same
+# notarization covers it; the app's seal holds, as in Araso's release.sh): else its first launch
+# has to ask Apple, and fails offline if quarantined.
+helper="$app/Contents/Helpers/KoEnJa Settings.app"
+if [[ -d $helper ]]; then
+  xcrun stapler validate "$helper" >/dev/null 2>&1 || xcrun stapler staple "$helper" >/dev/null
+  codesign --verify --strict --deep "$app"
+fi
 version=$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")
 here=${0:A:h}
 rm -rf "$out"; mkdir -p "$out/root"

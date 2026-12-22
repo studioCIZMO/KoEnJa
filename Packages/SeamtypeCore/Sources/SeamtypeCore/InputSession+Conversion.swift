@@ -79,7 +79,7 @@ extension InputSession {
     /// utf-8 whole). So does a single letter shown as a jamo (h2o, l10n: not ㅗ2お). Not in Japanese,
     /// whose marks are its own (`belongsToJapanesePhrase`), nor on 3-set, whose digit keys are jamo.
     func keepsInWord(_ ch: Character) -> Bool {
-        guard SplittingEngine.joinsWord(ch), !KoreanLayout.current.isSebeolsik, keys.first?.isLetter == true else { return false }
+        guard SplittingEngine.joinsWord(ch), !typesSebeolsik, keys.first?.isLetter == true else { return false }
         if keys.count == 1, forced == nil { return true }
         switch forced ?? pinned ?? previewLanguage {
         case .english?, .korean?, .mixed?: return true
@@ -114,7 +114,7 @@ extension InputSession {
         guard forced == nil, ch == "-" || ch == "'", previewLanguage == .english,
               !EnglishModel.shared.isKnownWord(keys),
               RomajiComposer.compose(keys, partial: true).strayLetters == 0 else { return false }
-        let context = DecisionContext(previousLanguage: previousLanguage, earlierLanguage: earlierLanguage, partial: true, app: app, japanese: japaneseEnabled)
+        let context = DecisionContext(previousLanguage: previousLanguage, earlierLanguage: earlierLanguage, partial: true, app: app, japanese: japaneseEnabled, korean: koreanEnabled)
         return engine.decide(keys + String(ch), context: context).language == .japanese
     }
 
@@ -128,7 +128,7 @@ extension InputSession {
         let front = String(keys.dropLast())
         let composed = RomajiComposer.compose(front)
         guard composed.strayLetters == 0, composed.morae >= Self.zMarkMinimumMorae else { return false }
-        let context = DecisionContext(previousLanguage: previousLanguage, earlierLanguage: earlierLanguage, partial: false, app: app, japanese: japaneseEnabled)
+        let context = DecisionContext(previousLanguage: previousLanguage, earlierLanguage: earlierLanguage, partial: false, app: app, japanese: japaneseEnabled, korean: koreanEnabled)
         return engine.decide(front, context: context).language == .japanese
     }
 
@@ -140,8 +140,11 @@ extension InputSession {
     /// よろ), unless the user taught Araso otherwise for these keys. English shortcuts are left
     /// to the engine: "go" may be one, and still be ご in a Japanese sentence.
     func shortcutReading(partial: Bool) -> (language: Language, text: String)? {
-        guard !replacements.isEmpty, !keys.isEmpty, engine.rememberedLanguage(keys, app: app) == nil else { return nil }
-        if let hangul = hangul(), replacements[hangul] != nil { return (.korean, hangul) }
+        guard !replacements.isEmpty, !keys.isEmpty else { return nil }
+        // One remembered as Korean is no reading with Korean off, as in `DictionaryEngine.decide`.
+        let remembered = engine.rememberedLanguage(keys, app: app)
+        guard remembered == nil || (!koreanEnabled && (remembered == .korean || remembered == .mixed)) else { return nil }
+        if koreanEnabled, let hangul = hangul(), replacements[hangul] != nil { return (.korean, hangul) }
         if japaneseEnabled {
             let kana = RomajiComposer.compose(keys, partial: partial)
             if kana.isClean, replacements[kana.text] != nil { return (.japanese, kana.text) }
@@ -291,9 +294,22 @@ extension InputSession {
         let letters = String(reading.dropFirst(kana.count))
         // What Delete left on screen goes in as shown; nothing was chosen to learn.
         if isLive, let kept = keptOnScreen(kana) { return kept + letters }
-        guard isLive, let converter, !kana.isEmpty, let candidate = liveCandidate(for: kana) else { return reading }
-        converter.learn(candidate, for: kana)
+        guard isLive, !kana.isEmpty, let candidate = liveCandidate(for: kana) else { return reading }
+        learnConversion(candidate, for: kana)
         return candidate.text + letters
+    }
+
+    /// The converter learns a candidate that went in. Not a text replacement's phrase: it would stay a
+    /// candidate, written in plain text, after the user takes the replacement away.
+    func learnConversion(_ candidate: ConversionCandidate, for kana: String) {
+        guard !candidate.isReplacement else { return }
+        converter?.learn(candidate, for: kana)
+    }
+
+    /// Puts `text` in place of the marked text. An empty insert never reaches a macOS text view, which
+    /// would keep the marked text (`TextClient.dropsEmptyInserts`): it is cleared instead.
+    private func replaceMarked(with text: String, _ client: TextClient) {
+        if text.isEmpty { client.setMarkedText("") } else { client.insertText(text, replacing: nil) }
     }
 
     func startConversion(_ client: TextClient) {
@@ -329,7 +345,11 @@ extension InputSession {
         if let phrases = replacements[kana], !phrases.isEmpty {
             // Text replacements come first, or right after the live candidate already on screen.
             let at = live.flatMap { candidates.firstIndex(of: $0) }.map { $0 + 1 } ?? 0
-            let added = phrases.map { ConversionCandidate(text: $0, kanaCount: kana.count) }
+            let added = phrases.map {
+                var phrase = ConversionCandidate(text: $0, kanaCount: kana.count)
+                phrase.isReplacement = true
+                return phrase
+            }
             candidates = Array(candidates[..<at]).filter { !phrases.contains($0.text) } + added
                 + candidates[at...].filter { !phrases.contains($0.text) }
         }
@@ -508,7 +528,7 @@ extension InputSession {
             // character (変換 → 変), as in macOS's Japanese input.
             if key == .delete, !liveConversion {
                 let text = String(conversion.display.dropLast())
-                client.insertText(text, replacing: nil)
+                replaceMarked(with: text, client)
                 noteRun(text)
                 noteBrackets(in: text)
                 if !text.isEmpty || conversion.committedClause { pushSentenceLanguage(.japanese) }
@@ -526,7 +546,7 @@ extension InputSession {
             // phrase with English in it was committed it may not; keep the kana rather than lose it.
             guard JapaneseSegmenter.reading(of: conversion.keys, segmenter: segmenter) == kana else {
                 let text = key == .delete ? String(kana.dropLast()) : kana
-                client.insertText(text, replacing: nil)
+                replaceMarked(with: text, client)
                 noteRun(text)
                 if !text.isEmpty || conversion.committedClause { pushSentenceLanguage(.japanese) }
                 return true
@@ -569,9 +589,9 @@ extension InputSession {
     /// keeps converting the rest.
     func commitCandidate(client: TextClient) {
         if let conversion, conversion.language != .japanese { return commitPhrase(client: client) }
-        guard let conversion, let converter else { return }
+        guard let conversion, converter != nil else { return }
         let candidate = conversion.current
-        converter.learn(candidate, for: conversion.kana)
+        learnConversion(candidate, for: conversion.kana)
         client.insertText(candidate.text, replacing: nil)
         noteRun(candidate.text)
         noteBrackets(in: candidate.text)

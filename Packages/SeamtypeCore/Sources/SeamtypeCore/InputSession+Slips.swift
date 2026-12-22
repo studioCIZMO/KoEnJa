@@ -11,14 +11,14 @@ extension InputSession {
     func slipFix(previous: Language?) -> SlipGuesser.Guess? {
         // Keys after text already in, with no boundary (the rest of a word split mid-word, 토마수 +
         // mgksxp), are a piece of a word: one slip from a word they aren't.
-        guard fixSlips, forced == nil, pinned == nil, !inURLRun, !capsWord,
+        guard fixSlips, koreanEnabled, forced == nil, pinned == nil, !inURLRun, !capsWord,
               !(runKnown && runText.last.map { $0.isLetter || $0.isNumber } == true),
               policy.conversionThreshold < AppPolicy.strictThreshold, currentLanguage() != .japanese,
               shortcutReading(partial: false) == nil,
               engine.rememberedLanguage(keys, app: app) == nil, engine.correctedOnce(keys, app: app) == nil,
               let guess = Self.slipGuesser.autoFix(keys, afterKorean: previous == .korean || previous == nil),
               engine.decide(guess.keys, context: DecisionContext(previousLanguage: previous, app: app,
-                                                                 japanese: japaneseEnabled)).language == .korean
+                                                                 japanese: japaneseEnabled, korean: koreanEnabled)).language == .korean
         else { return nil }
         return guess
     }
@@ -28,7 +28,7 @@ extension InputSession {
     func undoFix(_ commit: Committed, client: TextClient) -> Committed? {
         let range = NSRange(location: commit.location, length: utf16(commit.text))
         let caret = client.selectedRange()
-        guard caret.location == NSMaxRange(range), caret.length == 0, client.text(in: range) == commit.text else { return nil }
+        guard isCaret(caret, rightAfter: range), client.text(in: range) == commit.text else { return nil }
         let language = commit.decided
         let text = committedReading(commit.keys, as: language) + commit.boundary(in: language)
         client.insertText(text, replacing: range)
@@ -46,7 +46,7 @@ extension InputSession {
     /// Whether a long press of the switch key has a word to guess at, for the wave drawn while it
     /// is held.
     public var canGuess: Bool {
-        KoreanLayout.current == .dubeolsik && fixing == nil && conversion == nil && !inVimNormalMode
+        koreanEnabled && KoreanLayout.current == .dubeolsik && fixing == nil && conversion == nil && !inVimNormalMode
             && (!keys.isEmpty || lastCommit != nil)
     }
 
@@ -133,7 +133,7 @@ extension InputSession {
         let range = NSRange(location: current.location, length: utf16(current.text))
         let marked = client.markedRange(), isMarked = state.marked && marked.location != NSNotFound && marked.length > 0
         let caret = client.selectedRange()
-        guard isMarked || (caret.location == NSMaxRange(range) && caret.length == 0 && client.text(in: range) == current.text) else {
+        guard isMarked || (isCaret(caret, rightAfter: range) && client.text(in: range) == current.text) else {
             guessing = nil
             return
         }

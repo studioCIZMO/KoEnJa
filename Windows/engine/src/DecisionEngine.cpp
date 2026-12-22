@@ -33,7 +33,7 @@ std::u16string raw(Language language) {
     return u"";
 }
 
-Language nextLanguage(Language language, const std::u16string& keys, bool japanese, std::optional<bool> splits) {
+Language nextLanguage(Language language, const std::u16string& keys, bool japanese, std::optional<bool> splits, bool korean) {
     std::vector<Language> available;
     const std::vector<Language> order = japanese && RomajiComposer::isArrowAlone(keys)
         ? std::vector<Language>{Language::JAPANESE, Language::KOREAN, Language::ENGLISH, Language::MIXED}
@@ -42,8 +42,8 @@ Language nextLanguage(Language language, const std::u16string& keys, bool japane
         bool ok = false;
         switch (l) {
             case Language::ENGLISH: ok = true; break;
-            case Language::MIXED: ok = splits ? *splits : MixedWord::split(keys).has_value(); break;
-            case Language::KOREAN: ok = HangulComposer::composeEachRun(keys).has_value(); break;
+            case Language::MIXED: ok = korean && (splits ? *splits : MixedWord::split(keys).has_value()); break;
+            case Language::KOREAN: ok = korean && HangulComposer::composeEachRun(keys).has_value(); break;
             case Language::JAPANESE: ok = japanese; break;
         }
         if (ok) available.push_back(l);
@@ -113,7 +113,8 @@ Decision HeuristicEngine::decide(const std::u16string& keys, const DecisionConte
     }
 
     if (japanese && RomajiComposer::isArrowAlone(keys)) {
-        return Decision{Language::JAPANESE, 0.99, RomajiComposer::compose(keys).text, u"a z arrow", Language::KOREAN};
+        return Decision{Language::JAPANESE, 0.99, RomajiComposer::compose(keys).text, u"a z arrow",
+                        context.korean ? Language::KOREAN : Language::ENGLISH};
     }
 
     double e = english.averageLogProbability(filter(keys, isLetter));
@@ -134,7 +135,7 @@ Decision HeuristicEngine::decide(const std::u16string& keys, const DecisionConte
     if (context.previousLanguage) previous = sentenceLanguage(*context.previousLanguage);
     if (context.earlierLanguage) earlier = sentenceLanguage(*context.earlierLanguage);
     bool inKoreanContext = previous == Language::KOREAN || earlier == Language::KOREAN || context.nudge == Language::KOREAN;
-    auto k = korean->score(keys, context.partial);
+    auto k = context.korean ? korean->score(keys, context.partial) : std::nullopt;
     bool shiftedSingleSyllable = !known && keys.size() >= 3 && e < -2.8
         && isUpperCase(keys.front()) && DubeolsikLayout::isKoreanShiftKey(keys.front())
         && all(drop(keys, 1), isLowerCase) && k && k->composition.strayJamo().empty()

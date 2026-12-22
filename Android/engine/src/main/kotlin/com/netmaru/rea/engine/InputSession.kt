@@ -97,6 +97,8 @@ class InputSession(
     val liveConversion: Boolean = false,
     /** Return on an underlined word only confirms it. */
     val returnConfirmsOnly: Boolean = true,
+    /** Off, nothing reads as Korean: the engine, the switch key's readings, a Hangul shortcut. */
+    var koreanEnabled: Boolean = true,
 ) {
     sealed interface Key {
         data class Letter(val ch: Char) : Key
@@ -393,7 +395,10 @@ class InputSession(
                 }
                 // Cycle from what the user sees.
                 val shown = forced ?: pinned ?: previewLanguage ?: decide(partial = true).language
-                val next = shown.next(keys, japaneseEnabled, engineSplits(keys))
+                val next = shown.next(keys, japaneseEnabled, engineSplits(keys), koreanEnabled)
+                // The only reading there is (English, with Korean and Japanese off): nothing changed, so
+                // nothing is corrected, and a word remembered for where Korean is on stays so.
+                if (next == shown) return true
                 forced = next
                 pinned = null
                 forcedByUser = true
@@ -516,7 +521,7 @@ class InputSession(
             client?.insertText(conversion.display, null)
             noteRun(conversion.display)
             noteBrackets(conversion.display)
-            converter?.learn(conversion.current, conversion.kana)
+            learnConversion(conversion.current, conversion.kana)
             this.conversion = null
             keys = ""
             pushSentenceLanguage(Language.JAPANESE)
@@ -735,7 +740,7 @@ class InputSession(
         // An English word before the mark keeps it English (to-do, co-op); ra-men isn't one.
         if (!(forced == null && (ch == '-' || ch == '\'') && previewLanguage == Language.ENGLISH &&
               !EnglishModel.shared.isKnownWord(keys) && RomajiComposer.compose(keys, partial = true).strayLetters == 0)) return false
-        val context = DecisionContext(previousLanguage, partial = true, earlierLanguage = earlierLanguage)
+        val context = DecisionContext(previousLanguage, partial = true, earlierLanguage = earlierLanguage, korean = koreanEnabled)
         return engine.decide(keys + ch, context).language == Language.JAPANESE
     }
 
@@ -746,7 +751,7 @@ class InputSession(
         val front = keys.dropLast(1)
         val composed = RomajiComposer.compose(front)
         if (composed.strayLetters != 0 || composed.morae < 2) return false
-        val context = DecisionContext(previousLanguage, partial = false, earlierLanguage = earlierLanguage)
+        val context = DecisionContext(previousLanguage, partial = false, earlierLanguage = earlierLanguage, korean = koreanEnabled)
         return engine.decide(front, context).language == Language.JAPANESE
     }
 
@@ -759,8 +764,11 @@ class InputSession(
      *  よろ), unless the user taught the engine otherwise for these keys. English shortcuts are left
      *  to the engine: "go" may be one, and still be ご in a Japanese sentence. */
     private fun shortcutReading(partial: Boolean): Pair<Language, String>? {
-        if (replacements.isEmpty() || keys.isEmpty() || engine.learned[keys] != null) return null
-        hangul()?.let { if (it in replacements) return Language.KOREAN to it }
+        if (replacements.isEmpty() || keys.isEmpty()) return null
+        // One remembered as Korean is no reading with Korean off, as in [DictionaryEngine.decide].
+        val remembered = engine.learned[keys]
+        if (!(remembered == null || (!koreanEnabled && (remembered == Language.KOREAN || remembered == Language.MIXED)))) return null
+        if (koreanEnabled) hangul()?.let { if (it in replacements) return Language.KOREAN to it }
         if (japaneseEnabled) {
             val kana = RomajiComposer.compose(keys, partial)
             if (kana.isClean && kana.text in replacements) return Language.JAPANESE to kana.text
@@ -878,11 +886,16 @@ class InputSession(
         val letters = reading.drop(kana.length)
         // What Delete left on screen goes in as shown; nothing was chosen to learn.
         if (isLive) keptOnScreen(kana)?.let { return it + letters }
-        val converter = converter
-        if (!isLive || converter == null || kana.isEmpty()) return reading
+        if (!isLive || kana.isEmpty()) return reading
         val candidate = liveCandidate(kana) ?: return reading
-        converter.learn(candidate, kana)
+        learnConversion(candidate, kana)
         return candidate.text + letters
+    }
+
+    /** The converter learns a candidate that went in. Not a text replacement's phrase: it would stay a
+     *  candidate, written in plain text, after the user takes the replacement away. */
+    private fun learnConversion(candidate: ConversionCandidate, kana: String) {
+        if (!candidate.isReplacement) converter?.learn(candidate, kana)
     }
 
     private fun startConversion(client: TextClient) {
@@ -921,7 +934,7 @@ class InputSession(
         if (!phrases.isNullOrEmpty()) {
             // Text replacements come first, or right after the live candidate already on screen.
             val at = live?.let { candidates.indexOf(it).takeIf { i -> i >= 0 } }?.let { it + 1 } ?: 0
-            val added = phrases.map { ConversionCandidate(it, kana.length) }
+            val added = phrases.map { ConversionCandidate(it, kana.length).apply { isReplacement = true } }
             candidates = candidates.subList(0, at).filter { it.text !in phrases } + added +
                 candidates.subList(at, candidates.size).filter { it.text !in phrases }
         }
@@ -1118,9 +1131,9 @@ class InputSession(
      *  keeps converting the rest. */
     private fun commitCandidate(client: TextClient) {
         val conversion = conversion ?: return
-        val converter = converter ?: return
+        if (converter == null) return
         val candidate = conversion.current
-        converter.learn(candidate, conversion.kana)
+        learnConversion(candidate, conversion.kana)
         client.insertText(candidate.text, null)
         noteRun(candidate.text)
         noteBrackets(candidate.text)
@@ -1171,7 +1184,7 @@ class InputSession(
             // REA: a case particle glued to the last part of an address is still Korean
             // (netmaru@gmail.comdmfh is netmaru@gmail.com으로), as before the URL run.
             val mixed = MixedWord.split(keys)
-            if (runText.lastOrNull() == '.' && mixed != null && mixed.english.all { it.isLetter() } &&
+            if (koreanEnabled && runText.lastOrNull() == '.' && mixed != null && mixed.english.all { it.isLetter() } &&
                 mixed.korean in MixedWord.singleLetterParticles) {
                 decision = Decision(Language.MIXED, 1.0, mixed.text, "address + particle")
             }
@@ -1194,18 +1207,18 @@ class InputSession(
             lastTrace = Trace(keys, previousLanguage, decision, partial)
             return decision
         }
-        var d = engine.decide(keys, DecisionContext(previousLanguage, partial, earlierLanguage = earlierLanguage))
+        var d = engine.decide(keys, DecisionContext(previousLanguage, partial, earlierLanguage = earlierLanguage, korean = koreanEnabled))
         // A word learned as Japanese while Japanese was on: with it off, the engine without what
         // was learned decides it (sushi stays sushi, not すし). Turned on again, it is learned again.
         if (d.language == Language.JAPANESE && !japaneseEnabled) {
-            d = engine.base.decide(keys, DecisionContext(previousLanguage, partial, earlierLanguage = earlierLanguage))
+            d = engine.base.decide(keys, DecisionContext(previousLanguage, partial, earlierLanguage = earlierLanguage, korean = koreanEnabled))
         }
         // While typing, a consonant at the end may still be waiting for its vowel, which keeps
         // Japanese close and a Korean word under a Strict app's threshold until the word ends
         // (qud: 0.60 while typed, 0.98 at Space). The word as it would go in now decides, so the
         // preview shows what Space commits (병), not English that turns Korean on Space.
         if (partial && d.language == Language.KOREAN && d.confidence < policy.conversionThreshold) {
-            val now = engine.decide(keys, DecisionContext(previousLanguage, partial = false, earlierLanguage = earlierLanguage))
+            val now = engine.decide(keys, DecisionContext(previousLanguage, partial = false, earlierLanguage = earlierLanguage, korean = koreanEnabled))
             if (now.language == Language.KOREAN && now.confidence >= policy.conversionThreshold) d = now
         }
         // Typed with Caps Lock, keys that are loose jamo throughout, two or more, are an acronym
@@ -1277,7 +1290,7 @@ class InputSession(
     /** Keep context-sensitive mixed splits identical in the preview and the committed word. */
     private fun mixedReading(keys: String, decision: Decision? = null): String {
         if (decision?.language == Language.MIXED) return decision.output
-        val decided = engine.decide(keys, DecisionContext())
+        val decided = engine.decide(keys, DecisionContext(korean = koreanEnabled))
         return if (decided.language == Language.MIXED) decided.output else MixedWord.split(keys)?.text ?: keys
     }
 
@@ -1353,11 +1366,11 @@ class InputSession(
      *  engine is sure is Japanese, the Korean goes in as typed and the rest carries on as its own
      *  word (live conversion and Space for candidates when it's Japanese: 이력履歴). */
     private fun splitOffKoreanBeforeOther(client: TextClient) {
-        if (keys.length < 7 || HangulComposer.compose(keys)?.isBroken != true ||
+        if (!koreanEnabled || keys.length < 7 || HangulComposer.compose(keys)?.isBroken != true ||
             // Only what reads as Korean on its own: a Japanese phrase whose start happens to
             // spell Hangul (chanwo…, 초무をころした) stays whole. Judged without context, since
             // right after Japanese everything leans Japanese.
-            engine.decide(keys, DecisionContext(partial = true)).language != Language.KOREAN) return
+            engine.decide(keys, DecisionContext(partial = true, korean = koreanEnabled)).language != Language.KOREAN) return
         for (cut in 4..keys.length - 3) {
             val front = keys.substring(0, cut)
             val back = keys.substring(cut)
@@ -1379,7 +1392,7 @@ class InputSession(
     /** A known English word, one with a Korean particle (google에서), or romaji the engine is
      *  sure is Japanese (no word starts with っ or ん: that cut takes a letter from the Korean). */
     private fun isOtherLanguageWord(keys: String): Boolean {
-        val decision = engine.decide(keys, DecisionContext(Language.KOREAN, partial = true))
+        val decision = engine.decide(keys, DecisionContext(Language.KOREAN, partial = true, korean = koreanEnabled))
         return when (decision.language) {
             Language.ENGLISH -> keys.length >= 3 && EnglishModel.shared.isKnownWord(keys)
             Language.MIXED -> true
@@ -1397,7 +1410,7 @@ class InputSession(
      *  part is a particle or two ordinary syllables, the Japanese goes in (kanji with live
      *  conversion) and the rest carries on as Korean, so 를요, 에서 or 도시락은 can follow. */
     private fun splitOffJapaneseBeforeKorean(client: TextClient) {
-        if (!japaneseEnabled || keys.length < 5 || !(HangulComposer.compose(keys)?.isBroken ?: true) ||
+        if (!japaneseEnabled || !koreanEnabled || keys.length < 5 || !(HangulComposer.compose(keys)?.isBroken ?: true) ||
             // Keys that still spell romaji are more Japanese (kyouhago is きょうはご, not きょうは해).
             RomajiComposer.compose(keys, partial = true).strayLetters <= 0) return
         // The longest Japanese front first: きょうは|도시, not きょう|하ㄷ….
@@ -1413,7 +1426,7 @@ class InputSession(
             if (!RomajiComposer.compose(front).isClean) continue
             // Not an English word with a particle (linderman isn't linで그무).
             if (segmenter?.englishWithParticle(front) != null) continue
-            val decision = engine.decide(front, DecisionContext(previousLanguage, earlierLanguage = earlierLanguage))
+            val decision = engine.decide(front, DecisionContext(previousLanguage, earlierLanguage = earlierLanguage, korean = koreanEnabled))
             if (decision.language != Language.JAPANESE || decision.confidence < 0.9) continue
             keys = front
             val japanese = committedJapanese()
@@ -1550,7 +1563,7 @@ class InputSession(
     private fun record(keys: String, language: Language, engineChoice: Language) {
         if (lastRecorded == (keys to language)) return
         lastRecorded = keys to language
-        engine.learn(keys, language, engineChoice)
+        engine.learn(keys, language, engineChoice, koreanEnabled, japaneseEnabled)
     }
 
     /** Whether the keys have a split reading to cycle to: the engine's (x에, hello월드), which the
@@ -1562,10 +1575,9 @@ class InputSession(
     private fun cycle(commit: Committed, client: TextClient): Committed? {
         val range = TextRange(commit.location, commit.text.length)
         val cursor = client.selectedRange()
-        if (cursor.location == TextRange.NOT_FOUND || cursor.length != 0 || cursor.location != range.end ||
-            client.text(range) != commit.text) return null
+        if (!isCaret(cursor, rightAfter = range) || client.text(range) != commit.text) return null
 
-        val language = commit.language.next(commit.keys, japaneseEnabled, engineSplits(commit.keys))
+        val language = commit.language.next(commit.keys, japaneseEnabled, engineSplits(commit.keys), koreanEnabled)
         val reading = if (language == Language.JAPANESE) JapaneseSegmenter.reading(commit.keys, segmenter)
                       else engine.render(commit.keys, language)
         val text = reading + commit.boundary
@@ -1574,6 +1586,13 @@ class InputSession(
         replaceLastSentenceLanguage(language)
         return commit.copy(language = language, text = text)
     }
+
+    /** Whether nothing is selected and the caret is where [rightAfter] ends. False where either place
+     *  isn't known ([TextRange.NOT_FOUND]: a field that doesn't say), asked before anything is added
+     *  to it: that overflows. */
+    private fun isCaret(caret: TextRange, rightAfter: TextRange): Boolean =
+        caret.location != TextRange.NOT_FOUND && rightAfter.location != TextRange.NOT_FOUND && caret.length == 0 &&
+            caret.location == rightAfter.end
 
     private fun closeFlipWindow() {
         lastCommit?.let(::finalize)

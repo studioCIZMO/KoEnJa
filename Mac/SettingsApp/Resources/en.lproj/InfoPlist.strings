@@ -1,0 +1,3 @@
+/* The name Finder, Launchpad and Spotlight show. */
+CFBundleName = "KoEnJa Settings";
+CFBundleDisplayName = "KoEnJa Settings";

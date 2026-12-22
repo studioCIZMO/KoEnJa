@@ -307,6 +307,20 @@ import Testing
         #expect(!field.text.contains("きょう"))
     }
 
+    /// The same where the switch key is a ⌘'s, which puts the phrase in before the key comes.
+    @Test func aSwitchKeyWithCommandShowsALivePhrasesKanaFirst() {
+        let session = InputSession(engine: session.engine, converter: converter, japaneseEnabled: true, liveConversion: true)
+        for ch in "kyouhaiitenkidesune" { _ = session.handle(.letter(ch), client: field) }
+        session.commandPressed(client: field, heldWordOnly: false, switching: true)
+        #expect(field.text == "今日はいい天気ですね")
+        #expect(session.handle(.cycle, client: field))
+        #expect(field.text == "きょうはいいてんきですね")
+        #expect(session.handle(.cycle, client: field))
+        #expect(!field.text.contains("きょう"))
+        for _ in 0..<4 where field.text != "今日はいい天気ですね" { session.handle(.cycle, client: field) }
+        #expect(field.text == "今日はいい天気ですね")
+    }
+
     /// Where Esc isn't a switch key, it cancels a phrase showing its kana anyway at once, as it
     /// does a converted one once that is back to its kana.
     @Test func escapeCancelsAKanaShownLivePhrase() {
@@ -357,6 +371,36 @@ import Testing
         #expect(field.text == "きっ")
         type("ta")
         #expect(field.text == "きった")
+    }
+
+    /// One character less its last is nothing: the marked text is cleared, since an empty insert
+    /// never reaches a macOS text view and left the kanji there.
+    @Test func deleteOnAOneCharacterConversionTakesItAway() {
+        field.dropsEmptyInserts = true
+        type("shou ")
+        _ = session.handle(.down, client: field)
+        #expect(field.text == "翔")
+        #expect(session.handle(.delete, client: field))
+        #expect(field.text.isEmpty && field.marked.location == NSNotFound)
+        #expect(session.conversion == nil && session.keys.isEmpty)
+        #expect(!session.handle(.delete, client: field)) // the app's again
+    }
+
+    /// A text replacement's phrase goes in without being learned, by Return and by typing on; a
+    /// conversion chosen from the same list is.
+    @Test func aReplacementsPhraseIsntLearned() {
+        session.replacements = ["しょう": ["東京都港区"]]
+        type("shou ")
+        #expect(field.text == "東京都港区")
+        _ = session.handle(.enter, client: field)
+        type("shou ")
+        session.commit(client: field)
+        #expect(field.text == "東京都港区東京都港区")
+        #expect(converter.learned.isEmpty)
+        type("shou ")
+        _ = session.handle(.down, client: field)
+        _ = session.handle(.enter, client: field)
+        #expect(converter.learned.count == 1)
     }
 
     /// Without live conversion, Delete on a conversion commits it less its last character, as
