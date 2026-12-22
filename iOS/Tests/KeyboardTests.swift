@@ -205,6 +205,22 @@ final class KeyboardTests: XCTestCase {
         XCTAssertTrue(proxy.text.contains("3時") && !proxy.text.contains("33"), proxy.text)
         XCTAssertNil(Suggestions.korean(word: "버그를", keys: "qjrmfmf", model: KoreanModel()).autocorrect, "loanword + particle")
         XCTAssertEqual(Suggestions.korean(word: "짐행한다", keys: "wlagodgksek", model: KoreanModel()).autocorrect, "진행한다")
+        // a key left out (the slip log's retypes): the fix puts it back
+        func dropped(_ keys: String) -> String? {
+            let t = CACurrentMediaTime()
+            defer { print(String(format: "REA dropped %@ %.1fms", keys, (CACurrentMediaTime() - t) * 1000)) }
+            return Suggestions.korean(word: HangulComposer.compose(keys: keys)!.text, keys: keys, model: KoreanModel()).autocorrect
+        }
+        XCTAssertEqual(dropped("dmsgodds"), "은행은", "은행ㅇㄴ")
+        XCTAssertEqual(dropped("shflms"), "노리는", "노리ㅡㄴ")
+        XCTAssertEqual(dropped("aksds"), "만은", "만ㅇㄴ")
+        XCTAssertNil(dropped("dkssudzz"), "안녕ㅋㅋ is chat")
+        XCTAssertNil(dropped("zzz"), "ㅋㅋㅋ")
+        XCTAssertNil(dropped("dd"), "ㅇㅇ")
+        XCTAssertNil(dropped("jfdj"), "ㅓㄹ어 (떨어 without its ㄸ): the first key is not guessed")
+        XCTAssertNil(dropped("alswnsdl"), "민준이: a whole word no list knows gets no key added")
+        XCTAssertEqual(dropped("qjeh"), "저도", "a slip still comes before a dropped key")
+        XCTAssertNotEqual(Suggestions.english(word: "erc", model: KeyboardViewController.makeHeuristic(preferences: Self.all).english).autocorrect, "Eric", "a name is offered, not put in")
     }
 
     func testConvertsKanjiWithSpace() throws {
@@ -389,6 +405,7 @@ final class KeyboardTests: XCTestCase {
         stack.offsets = [:]
         XCTAssertEqual(hit(CGPoint(x: frame("k").midX, y: (frame("k").maxY + frame("m").minY) / 2 - 2)), "k", "row gap, nearer k")
         XCTAssertNil(hit(CGPoint(x: 200, y: 10)), "the candidate bar")
+        XCTAssertEqual(hit(CGPoint(x: frame("p").midX, y: frame("p").minY - 5)), "p", "the bar's empty space just above the top row")
         window.rootViewController = nil
     }
 

@@ -121,7 +121,7 @@ killall TextInputMenuAgent 2>/dev/null
 
 ### Windows
 
-1. [Releases](https://github.com/studioCIZMO/KoEnJa/releases/latest) から `KoEnJa-Setup-0.3.6.exe` をダウンロードして実行します。
+1. [Releases](https://github.com/studioCIZMO/KoEnJa/releases/latest) から `KoEnJa-Setup-0.3.7.exe` をダウンロードして実行します。
 2. 0.3.5 はまだコード署名がないため、SmartScreen の「**Windows によって PC が保護されました**」が表示されます。
    「**詳細情報**」→「**実行**」を押し、続く管理者の確認で「**はい**」を押してください。
 3. 最後の画面で「**KoEnJa の設定を開く**」にチェックしたまま完了すると、キーボードの種類、使う言語、切り替えキーを

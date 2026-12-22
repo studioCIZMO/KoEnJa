@@ -24,8 +24,8 @@ targets:
       path: App/Info.plist
       properties:
         CFBundleDisplayName: KoEnJa
-        CFBundleShortVersionString: "1.0.18"
-        CFBundleVersion: "32"
+        CFBundleShortVersionString: "1.0.19"
+        CFBundleVersion: "33"
         UILaunchScreen: {}
         ITSAppUsesNonExemptEncryption: false
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
@@ -54,8 +54,8 @@ targets:
       path: Keyboard/Info.plist
       properties:
         CFBundleDisplayName: KoEnJa
-        CFBundleShortVersionString: "1.0.18"
-        CFBundleVersion: "32"
+        CFBundleShortVersionString: "1.0.19"
+        CFBundleVersion: "33"
         ITSAppUsesNonExemptEncryption: false
         NSExtension:
           NSExtensionPointIdentifier: com.apple.keyboard-service

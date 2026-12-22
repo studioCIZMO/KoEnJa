@@ -60,11 +60,43 @@ final class KeyboardViewController: UIInputViewController {
 
     /// Same engine stack as Seamtype's macOS Runtime: learned corrections, then mixed words
     /// (github에, githubで), then the heuristic. The user's language order weights the heuristic.
-    static func makeHeuristic(preferences: LanguagePreferences) -> HeuristicEngine {
+    nonisolated static func makeHeuristic(preferences: LanguagePreferences) -> HeuristicEngine {
         let heuristic = HeuristicEngine(korean: korean, japanese: preferences.japanese ? JapaneseModel.shared : nil)
         heuristic.koreanOffset = preferences.koreanOffset
         heuristic.japaneseOffset += preferences.japaneseOffsetDelta
         return heuristic
+    }
+
+    /// Set when `warmUp` is through (for the cold-start test).
+    static var warmed = false
+
+    /// A fresh keyboard process pays for everything it touches first: the vocabulary, each model's
+    /// lazy tables, the spell checker's lexicons. The slip log showed it on every launch, on the
+    /// main thread with no host wait (SLOW bar ~130ms, then SLOW letter ~320ms xpc=0ms), in the
+    /// middle of the first words typed. So the same paths run here once, off the main thread, on
+    /// engines of their own (the shared models are immutable), before the first key.
+    /// ponytail: not the kanji converter (one instance, main thread only): its first candidates
+    /// still load its dictionary. Warm it on its own queue if Japanese starts slow.
+    nonisolated static func warmUp(_ preferences: LanguagePreferences) {
+        KoreanModel.warmUp()
+        let heuristic = makeHeuristic(preferences: preferences)
+        let engine = SplittingEngine(base: heuristic, english: heuristic.english, korean: heuristic.korean, japanese: heuristic.segmenter)
+        for word in ["dkssudgktpdy", "rkatkgkqslek", "dlTdjdy", "githubdp", "information", "kaimonoshimasu"] {
+            var keys = ""
+            for c in word {
+                keys.append(c)
+                _ = engine.decide(keys, context: DecisionContext())
+                _ = plausibility(keys, heuristic)
+            }
+        }
+        let checker = UITextChecker()
+        for (word, language) in [("안녕하", "ko_KR"), ("helo", "en_US")] {
+            let range = NSRange(location: 0, length: (word as NSString).length)
+            _ = checker.completions(forPartialWordRange: range, in: word, language: language)
+            _ = checker.rangeOfMisspelledWord(in: word, range: range, startingAt: 0, wrap: false, language: language)
+            _ = checker.guesses(forWordRange: range, in: word, language: language)
+        }
+        DispatchQueue.main.async { warmed = true }
     }
 
     static func makeSession(converter: JapaneseConverter?, preferences: LanguagePreferences,
@@ -194,7 +226,7 @@ final class KeyboardViewController: UIInputViewController {
             Self.heuristic = Self.makeHeuristic(preferences: current)
             Self.session = Self.makeSession(converter: converter, preferences: current, heuristic: heuristic)
             applySensitive()
-            DispatchQueue.global(qos: .userInitiated).async { KoreanModel.warmUp() }
+            DispatchQueue.global(qos: .userInitiated).async { Self.warmUp(current) }
         }
         if keyStack == nil {
             Self.scale = currentScale
@@ -800,7 +832,10 @@ final class KeyboardViewController: UIInputViewController {
         if let fix = personalFix() ?? current?.autocorrect ?? (leftover ? Suggestions.english(word: session.keys, model: heuristic.english).autocorrect : nil),
            !PersonalFixes.isVetoed(wrong: word, fix: fix) {
             TraceLog.write("AUTOCORRECT \(word) → \(fix)")
-            if !sensitive { SlipLog.write("FIX \(word) → \(fix)") }
+            // with how far the swapped key's touch lay toward the key put in, where one key was swapped:
+            // field data on whether the touch tells a wanted fix from an unwanted one (VETO)
+            let lean = Self.swapped(session.keys, current?.keys[fix] ?? fix).flatMap { toward($0.0, $0.1, session.keys) }
+            if !sensitive { SlipLog.write("FIX \(word) → \(fix)" + (lean.map { String(format: " toward=%.2f", $0) } ?? "")) }
             if replaceWord(with: fix) { pendingCorrection = (word, fix, true) }
         }
     }
@@ -833,7 +868,7 @@ final class KeyboardViewController: UIInputViewController {
     static let correctionShift: CGFloat = 6, correctionMargin = 1.0
 
     /// How likely the keys are as a word in any enabled language (average log-probability per key).
-    static func plausibility(_ keys: String, _ heuristic: HeuristicEngine) -> Double {
+    nonisolated static func plausibility(_ keys: String, _ heuristic: HeuristicEngine) -> Double {
         [heuristic.english.averageLogProbability(keys.lowercased()),
          heuristic.korean.score(keys: keys, partial: true)?.averageLogProbability,
          heuristic.japanese?.score(keys: keys, partial: true)?.averageLogProbability]
@@ -1142,8 +1177,17 @@ final class KeyStack: UIStackView {
         let hit = super.hitTest(point, with: event)
         // On a key or in a gap between keys (a row), not the candidate bar: the key nearest the
         // shifted point.
-        guard hit is UIButton || hit is UIStackView, let bar = arrangedSubviews.first,
-              hit?.isDescendant(of: bar) == false else { return hit }
+        guard let hit, let bar = arrangedSubviews.first else { return hit }
+        // The bar's buttons are the bar's. Its empty space just above the top row is that row's (a
+        // touch a little high on p typed nothing), like a gap; the rest of the bar is no key.
+        let inBar = hit.isDescendant(of: bar)
+        if inBar {
+            // not while the bar scrolls (kanji candidates): a swipe starting in a gap is the bar's
+            let scroll = (hit as? UIScrollView) ?? (hit.superview as? UIScrollView)
+            if hit is UIControl || scroll.map({ $0.contentSize.width > $0.bounds.width }) == true
+                || !keys.contains(where: { distance(point, $0) < reach }) { return hit }
+        }
+        guard inBar || hit is UIButton || hit is UIStackView else { return hit }
         let shifted = CGPoint(x: point.x + Self.touchShift.dx, y: point.y + Self.touchShift.dy)
         lastTouch = shifted
         lastTouchTime = event?.timestamp

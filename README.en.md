@@ -121,7 +121,7 @@ Then remove KoEnJa in System Settings → Keyboard → Input Sources (log out an
 
 ### Windows
 
-1. Download `KoEnJa-Setup-0.3.6.exe` from [Releases](https://github.com/studioCIZMO/KoEnJa/releases/latest) and run it.
+1. Download `KoEnJa-Setup-0.3.7.exe` from [Releases](https://github.com/studioCIZMO/KoEnJa/releases/latest) and run it.
 2. 0.3.5 isn't code-signed yet, so SmartScreen shows **Windows protected your PC**. Click **More info** →
    **Run anyway**, then **Yes** at the administrator prompt.
 3. Leave **Open KoEnJa settings** checked on the last page and finish: pick your keyboard, your languages and the

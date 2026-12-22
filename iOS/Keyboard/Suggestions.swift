@@ -62,13 +62,19 @@ struct Suggestions: Equatable {
                 out.append(String(c))
             }
         }
-        if missing {
-            for i in 0...chars.count {
-                for letter in "abcdefghijklmnopqrstuvwxyz" {
-                    var c = chars
-                    c.insert(letter, at: i)
-                    out.append(String(c))
-                }
+        return missing ? out + oneMissing(keys) : out
+    }
+
+    /// The keys with each letter put in at each place: one key left out (a touch that didn't land).
+    static func oneMissing(_ keys: String, letters: String = "abcdefghijklmnopqrstuvwxyz", from: Int = 0) -> [String] {
+        guard keys.count <= 64 else { return [] }
+        let chars = Array(keys)
+        var out: [String] = []
+        for i in from...max(from, chars.count) {
+            for letter in letters {
+                var c = chars
+                c.insert(letter, at: i)
+                out.append(String(c))
             }
         }
         return out
@@ -81,18 +87,34 @@ struct Suggestions: Equatable {
         let known = checker.completions(forPartialWordRange: range, in: word, language: "ko_KR") ?? []
         let completions = Array(known.filter { $0 != word }.prefix(2))
         guard word.count >= 2, !model.isVocabularyWord(word), known.isEmpty,
-              HangulComposer.compose(keys: keys)?.isBroken == false else { return Suggestions(words: completions) }
+              let composed = HangulComposer.compose(keys: keys) else { return Suggestions(words: completions) }
+        // Stray jamo past a consonant just typed (은행ㅇㄴ): a key was dropped, no swap explains it;
+        // the fix is then a syllable shorter. Jamo alone (ㅋㅋ, ㅇㅇ) is chat, not a typo.
+        let broken = composed.isBroken
+        guard !broken || !composed.syllables.isEmpty else { return Suggestions(words: completions) }
         // Fixes ranked: a word seen in real text first, then by how common its syllables are.
         var keysOf: [String: String] = [:]
-        for k in oneSlip(keys) { if let w = HangulComposer.compose(keys: k)?.text, keysOf[w] == nil { keysOf[w] = k } }
-        let fixes = keysOf.keys
-            .filter { $0.count == word.count && model.isVocabularyWord($0) }
-            .sorted { a, b in
-                let (ka, kb) = (model.isKnownWord(a), model.isKnownWord(b))
-                if ka != kb { return ka }
-                let (sa, sb) = (syllableScore(a, model), syllableScore(b, model))
-                return sa != sb ? sa > sb : a < b
-            }
+        func ranked(_ candidates: [String]) -> [String] {
+            var found: [String: String] = [:]
+            for k in candidates { if let w = HangulComposer.compose(keys: k)?.text, found[w] == nil { found[w] = k } }
+            let words = found.keys
+                .filter { $0.count >= 2 && $0.count == word.count - (broken ? 1 : 0) && model.isVocabularyWord($0) }
+                .sorted { a, b in
+                    let (ka, kb) = (model.isKnownWord(a), model.isKnownWord(b))
+                    if ka != kb { return ka }
+                    let (sa, sb) = (syllableScore(a, model), syllableScore(b, model))
+                    return sa != sb ? sa > sb : a < b
+                }
+            keysOf.merge(found) { a, _ in a }
+            return words
+        }
+        // One slip first; only when none makes a word, a key left out: the slip log's retypes were
+        // as often a dropped key as a wrong one. Only for a word with jamo left over (은행ㅇㄴ → 은행은,
+        // 노리ㅡㄴ → 노리는), which no one means, and not its first key (ㅓㄹ어 could be 걸어, 떨어, 널어).
+        var fixes = broken ? [] : ranked(oneSlip(keys))
+        if fixes.isEmpty, !composed.strayJamo.isEmpty {
+            fixes = ranked(oneMissing(keys, letters: "abcdefghijklmnopqrstuvwxyzQWERTOP", from: 1))
+        }
         return Suggestions(words: Array(fixes.prefix(2)), autocorrect: fixes.first, keys: keysOf)
     }
 
@@ -154,7 +176,9 @@ struct Suggestions: Equatable {
         // Among those the most common word (SCOWL's level; teh is the, not tech), then one that
         // keeps every key typed (helo is hello, not help), then the spell checker's order.
         let typed = word.lowercased()
-        let fix = guesses.enumerated().filter { slips.contains($0.element.lowercased()) }.min { a, b in
+        // A name is offered, not put in: erc became Eric twice and was taken back both times.
+        let named = word.first?.isUppercase == true
+        let fix = guesses.enumerated().filter { slips.contains($0.element.lowercased()) && (named || $0.element.first?.isUppercase != true) }.min { a, b in
             func rank(_ g: String) -> (Int, Int) {
                 (model.level(g.lowercased()) ?? 99, isSubsequence(typed, of: g.lowercased()) ? 0 : 1)
             }
