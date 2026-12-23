@@ -250,6 +250,7 @@ struct SettingsView: View {
 struct SlipLogView: View {
     @State private var text = SlipLog.read()
     @State private var fixes = PersonalFixes.load()
+    @State private var clearing = false
 
     var body: some View {
         List {
@@ -297,7 +298,16 @@ struct SlipLogView: View {
             if let url = SlipLog.url, !text.isEmpty {
                 ShareLink(item: url) { Label("공유", systemImage: "square.and.arrow.up") }
             }
-            Button("비우기", role: .destructive) { SlipLog.clear(); text = "" }
+            Button("비우기", role: .destructive) { clearing = true }
+        }
+        // The list on top (내가 고친 단어) is not the log: "비우기" asks which, so a clear that left
+        // the learned words on screen doesn't read as one that did nothing.
+        .confirmationDialog("무엇을 지울까요?", isPresented: $clearing, titleVisibility: .visible) {
+            Button("오타 기록만 비우기", role: .destructive) { SlipLog.clear(); text = SlipLog.read() }
+            Button("고친 단어까지 모두 지우기", role: .destructive) {
+                SlipLog.clear(); PersonalFixes.save([]); PersonalFixes.clearVetoes()
+                text = SlipLog.read(); fixes = PersonalFixes.load()
+            }
         }
         .refreshable { text = SlipLog.read(); fixes = PersonalFixes.load() }
     }

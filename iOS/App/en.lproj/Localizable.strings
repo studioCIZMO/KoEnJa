@@ -59,6 +59,9 @@
 "기록" = "Log";
 "공유" = "Share";
 "비우기" = "Clear";
+"무엇을 지울까요?" = "What should be cleared?";
+"오타 기록만 비우기" = "Clear the typo log only";
+"고친 단어까지 모두 지우기" = "Clear everything, learned words too";
 "아직 기록이 없습니다. 글자를 지우고 옆 키로 다시 치거나, 후보를 고르거나, 자동 고침이 일어나면 여기에 쌓입니다. 며칠을 써도 비어 있으면 설정에서 한영일의 전체 접근 허용을 껐다가 다시 켜 보세요." = "Nothing yet. Deleting a letter and retyping it on a neighbor key, picking a suggestion, or an autocorrection adds a line here. If it stays empty after days of use, turn Allow Full Access for KoEnJa off and on again in Settings.";
 "이 기기에만 저장되며, 공유 버튼을 눌러야 보내집니다. 암호 칸의 입력은 기록하지 않습니다." = "Kept on this device only; nothing leaves it unless you tap Share. Password fields are never logged.";
 "내가 고친 단어" = "Words I corrected";
