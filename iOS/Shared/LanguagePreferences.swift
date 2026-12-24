@@ -44,7 +44,7 @@ struct LanguagePreferences: Equatable {
 
     /// The usual setups: who you talk to decides the pair.
     static var presets: [(title: String, order: [Language])] {
-        [[.korean, .english], [.japanese, .english], [.korean, .japanese, .english], [.japanese, .korean, .english]]
+        [[.korean, .english], [.japanese, .english], [.korean, .english, .japanese], [.korean, .japanese, .english], [.japanese, .korean, .english]]
             .map { order in (order.map(\.name).joined(separator: order.count == 2 ? " + " : " > "), order) }
     }
 

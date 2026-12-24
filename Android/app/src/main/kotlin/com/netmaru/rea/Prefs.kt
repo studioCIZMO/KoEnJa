@@ -26,6 +26,7 @@ object Prefs {
     val presets get() = listOf(
         listOf(Language.KOREAN, Language.ENGLISH),
         listOf(Language.JAPANESE, Language.ENGLISH),
+        listOf(Language.KOREAN, Language.ENGLISH, Language.JAPANESE),
         listOf(Language.KOREAN, Language.JAPANESE, Language.ENGLISH),
         listOf(Language.JAPANESE, Language.KOREAN, Language.ENGLISH),
     ).map { order -> order.joinToString(if (order.size == 2) " + " else " > ") { it.label } to order }

@@ -26,7 +26,7 @@ targets:
       properties:
         CFBundleDisplayName: KoEnJa
         CFBundleShortVersionString: "1.0.20"
-        CFBundleVersion: "36"
+        CFBundleVersion: "37"
         UILaunchScreen: {}
         ITSAppUsesNonExemptEncryption: false
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
@@ -56,7 +56,7 @@ targets:
       properties:
         CFBundleDisplayName: KoEnJa
         CFBundleShortVersionString: "1.0.20"
-        CFBundleVersion: "36"
+        CFBundleVersion: "37"
         ITSAppUsesNonExemptEncryption: false
         NSExtension:
           NSExtensionPointIdentifier: com.apple.keyboard-service
