@@ -1455,6 +1455,9 @@ class InputSession(
         }
     }
 
+    /** Told the language of each word as it ends (the keyboard's word counts); never its text. */
+    var onWordEnd: ((Language) -> Unit)? = null
+
     private class Word(val keys: String, val text: String, val language: Language, val decided: Language)
 
     /** The word being typed ends as [language]: it goes in, or its conversion or kana forms start.
@@ -1462,6 +1465,7 @@ class InputSession(
      *  saying so stays). Inside a URL or path it isn't a word: neither. */
     private fun wordEnds(language: Language, engineChoice: Language) {
         if (inURLRun) return
+        onWordEnd?.invoke(language)
         if (forced != null && forcedByUser) { if (!switchLearned) record(keys, language, engineChoice) } else engine.used(keys, language)
     }
 

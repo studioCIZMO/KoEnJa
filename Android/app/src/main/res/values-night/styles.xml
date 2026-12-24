@@ -1,1 +1,3 @@
-<resources><style name="Settings" parent="android:Theme.Material" /></resources>
+<resources><style name="Settings" parent="android:Theme.Material.NoActionBar">
+    <item name="android:colorAccent">#9FD3BA</item><item name="android:windowBackground">@color/paper</item>
+</style><color name="paper">#16211D</color></resources>

@@ -95,6 +95,7 @@ class Typist(private val service: InputMethodService) {
     var sensitive = false
     /** Text shortcuts from the settings: typed keys → the phrase offered for them. */
     private var shortcuts = emptyMap<String, String>()
+    private val counts by lazy { Prefs.local(service) }
 
     /** The keyboard comes up: a new field. Rebuilds the session if the settings changed in the app. */
     fun start(prefs: SharedPreferences) {
@@ -111,9 +112,14 @@ class Typist(private val service: InputMethodService) {
             } else null
             session = Engines.makeSession(order, converter, liveConversion = options[3], returnConfirmsOnly = options[0],
                 fullWidthDigits = options[1], fullWidthSpace = options[2], learningFile = File(service.filesDir, "learning.txt"))
+            // word counts for the app's home screen: the language only, and nothing from a sensitive field
+            session.onWordEnd = { language ->
+                if (!sensitive) WordCount.key(language).let { counts.edit().putInt(it, counts.getInt(it, 0) + 1).apply() }
+            }
             thread { KoreanModel.warmUp() }
         }
         forgetTouches()
+        session.engine.reloadIfChanged() // words added or removed in the app
         session.engine.learning = !sensitive
         mozc?.learning = !sensitive
         session.activate()

@@ -18,6 +18,10 @@ val Language.mark get() = mapOf(Language.KOREAN to "한", Language.JAPANESE to "
 object Prefs {
     fun of(context: Context): SharedPreferences = context.getSharedPreferences("rea", Context.MODE_PRIVATE)
 
+    /** What stays on this phone, outside the settings file and the phone's backup (which take "rea"
+     *  whole): the word counts (WordCount) and what the app has shown once (introDone, guideDismissed). */
+    fun local(context: Context): SharedPreferences = context.getSharedPreferences("rea_local", Context.MODE_PRIVATE)
+
     /** The usual setups: who you talk to decides the pair. */
     val presets get() = listOf(
         listOf(Language.KOREAN, Language.ENGLISH),

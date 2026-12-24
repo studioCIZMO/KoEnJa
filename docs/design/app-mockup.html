@@ -1,0 +1,100 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>한영일 앱 목업</title>
+<style>
+body{margin:0;font-family:var(--font-sans,-apple-system,"Apple SD Gothic Neo",sans-serif);background:var(--background,#fff);color:var(--foreground,#171717)}
+.row{display:flex;flex-wrap:wrap;gap:28px 22px;align-items:flex-start}
+.col{width:236px}
+.cap{font-size:13px;font-weight:600;margin:0 0 4px}
+.sub{font-size:12px;color:var(--muted-foreground,#666);margin:0 0 10px;line-height:1.45;min-height:34px}
+.ph{--ink:#16211d;--paper:#f6f3ea;--card:#fffdf6;--line:#e4dfd0;--green:#1f4a3d;--mint:#dcebd2;--orange:#e8672c;--dim:#7b8079;
+ width:236px;height:500px;border-radius:30px;background:var(--paper);color:var(--ink);position:relative;overflow:hidden;box-shadow:0 0 0 5px #16211d;font-size:11px;line-height:1.4;box-sizing:border-box}
+.ph *{box-sizing:border-box}
+.pad{padding:34px 14px 70px}
+.h1{font-size:20px;font-weight:800;letter-spacing:-.02em;margin:0 0 2px}
+.hint{color:var(--dim);font-size:10.5px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:11px 12px;margin-top:10px}
+.tabs{position:absolute;left:12px;right:12px;bottom:12px;height:46px;border-radius:23px;background:rgba(255,253,246,.94);border:1px solid var(--line);box-shadow:0 6px 18px rgba(22,33,29,.16);display:flex;padding:4px;gap:2px}
+.tabs b{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;border-radius:19px;font-size:9.5px;font-weight:600;color:var(--dim);gap:1px}
+.tabs b i{font-style:normal;font-size:13px;line-height:1}
+.tabs b.on{background:var(--orange);color:#fff}
+.btn{display:block;text-align:center;background:var(--green);color:#fff;border-radius:12px;padding:10px;font-weight:700;font-size:12px}
+.step{display:flex;gap:8px;margin:7px 0}.step s{flex:none;width:17px;height:17px;border-radius:50%;background:var(--green);color:#fff;text-decoration:none;font-size:10px;font-weight:700;text-align:center;line-height:17px}
+.step div b{display:block;font-size:11px}.step div span{color:var(--dim);font-size:10px}
+.dark{background:#16211d;color:#f6f3ea}
+.logo{width:58px;height:58px;border-radius:14px;background:#f6f3ea;color:#16211d;font-weight:900;font-size:15px;line-height:1.15;display:flex;align-items:center;justify-content:center;text-align:center;margin:0 auto}
+.demo{background:#22312b;border-radius:14px;padding:12px;margin-top:18px;font-size:12px}
+.demo .k{font-family:var(--font-mono,ui-monospace,monospace);color:#9db3a8;font-size:10.5px}
+.demo .o{font-weight:700;font-size:14px;margin-bottom:7px}
+.stat{display:flex;gap:6px;margin-top:8px}.stat div{flex:1;background:var(--paper);border-radius:10px;padding:7px 4px;text-align:center}
+.stat b{display:block;font-size:14px}.big{font-size:26px;font-weight:800;letter-spacing:-.02em}
+.li{display:flex;align-items:center;gap:8px;padding:8px 0;border-top:1px solid var(--line);font-size:12px}.li:first-child{border-top:0}
+.li em{font-style:normal;width:16px;text-align:center;color:var(--green)}.li small{margin-left:auto;color:var(--dim);font-size:10px}
+.chips{display:flex;gap:5px;margin-top:8px;flex-wrap:wrap}.chip{border:1px solid var(--line);background:var(--card);border-radius:20px;padding:4px 9px;font-size:10.5px}.chip.on{background:var(--ink);color:#fff;border-color:var(--ink)}.chip.g{background:var(--mint);border-color:var(--mint)}
+.fab{position:absolute;right:16px;bottom:70px;width:38px;height:38px;border-radius:50%;background:var(--green);color:#fff;font-size:22px;text-align:center;line-height:36px;box-shadow:0 4px 12px rgba(0,0,0,.25)}
+.field{border-bottom:2px solid var(--green);padding:8px 0;font-size:15px;margin-top:6px}
+.kb{position:absolute;left:0;right:0;bottom:0;height:150px;background:#d9dbd6;padding:8px 4px;display:grid;gap:5px}
+.kb div{display:flex;gap:3px;justify-content:center}.kb u{text-decoration:none;flex:1;max-width:20px;height:26px;background:#fff;border-radius:5px}.kb u.w{max-width:100px;flex:5}
+.sec{font-size:10px;color:var(--dim);margin:12px 4px 0}
+.x{position:absolute;right:14px;top:30px;width:22px;height:22px;border-radius:50%;background:rgba(22,33,29,.1);text-align:center;line-height:22px;font-size:12px}
+.set{display:flex;align-items:center;padding:8px 0;border-top:1px solid var(--line);font-size:11.5px}.set:first-child{border-top:0}.set small{margin-left:auto;color:var(--dim);font-size:10.5px}.set small:after{content:" ›"}
+h2{font-size:15px;margin:26px 0 12px}h2:first-child{margin-top:0}
+.note{font-size:12.5px;line-height:1.6;color:var(--muted-foreground,#666);margin:18px 0 0}
+</style></head><body>
+<h2>처음 실행</h2>
+<div class="row">
+<div class="col"><p class="cap">1. 소개</p><p class="sub">처음 한 번만. 영상 대신 자동으로 넘어가는 입력 시연.</p>
+<div class="ph dark"><div class="pad" style="padding-top:60px;text-align:center">
+<div class="logo">한영일<br>韓英日</div>
+<p style="font-size:16px;font-weight:800;margin:18px 0 0;line-height:1.35">한국어 · 영어 · 일본어를<br>전환 없이 한 자판으로</p>
+<div class="demo" style="text-align:left"><div class="k">dkssudgktpdy</div><div class="o">안녕하세요</div><div class="k">hello</div><div class="o">hello</div><div class="k">arigatou</div><div class="o" style="margin:0">ありがとう</div></div>
+<div class="btn" style="background:#f6f3ea;color:#16211d;margin-top:22px">시작하기</div></div></div></div>
+
+<div class="col"><p class="cap">2. 언어 고르기</p><p class="sub">지금의 "주로 어떻게 입력하나요?"를 그대로 한 화면으로.</p>
+<div class="ph"><div class="pad"><p class="h1">주로 어떻게<br>입력하나요?</p><p class="hint">나중에 설정에서 바꿀 수 있습니다.</p>
+<div class="card" style="border-color:var(--green);border-width:2px"><b>한국어 + 영어</b></div><div class="card"><b>일본어 + 영어</b></div><div class="card"><b>한국어 &gt; 일본어 &gt; 영어</b></div><div class="card"><b>일본어 &gt; 한국어 &gt; 영어</b></div>
+<div class="btn" style="margin-top:18px">다음</div></div></div></div>
+
+<div class="col"><p class="cap">3. 키보드 켜기 (안내 레이어)</p><p class="sub">X로 닫을 수 있고, 켜질 때까지 홈 위에 다시 뜹니다.</p>
+<div class="ph"><div class="pad"><span class="x">✕</span><p class="h1">한영일 키보드 켜기</p>
+<div class="card"><div class="step"><s>1</s><div><b>설정에서 한영일 키보드를 켜세요</b><span>키보드 → 한영일</span></div></div>
+<div class="step"><s>2</s><div><b>전체 접근 허용을 켜세요</b><span>단축어·단어 추천·진동과 소리에 필요</span></div></div>
+<div class="step"><s>3</s><div><b>🌐 키를 길게 눌러 한영일 선택</b><span>아무 입력 칸에서</span></div></div>
+<div class="btn" style="margin-top:10px">⚙ 설정 열기</div></div>
+<div class="card" style="display:flex;align-items:center"><b>조금 더 상세한 설정 방법</b><span style="margin-left:auto">⌄</span></div>
+<div class="card" style="margin-top:6px"><span class="hint">1. 「설정 열기」를 누르고 「키보드」로 들어갑니다.</span><div style="height:62px;border-radius:8px;background:var(--line);margin-top:6px;display:flex;align-items:center;justify-content:center;color:var(--dim)">시스템 화면 캡처</div></div></div>
+<div class="tabs"><b class="on"><i>⌂</i>홈</b><b><i>▤</i>사전</b><b><i>⌨</i>연습</b><b><i>⚙</i>설정</b></div></div></div>
+</div>
+
+<h2>이후 실행 — 탭 4개 (메뉴는 항상 떠 있음)</h2>
+<div class="row">
+<div class="col"><p class="cap">홈</p><p class="sub">입력한 단어 수와 사전 미리보기 5개.</p>
+<div class="ph"><div class="pad"><p class="h1">한영일</p><p class="hint">잘 사용하고 계신가요?</p>
+<div class="card"><span class="hint">지금까지 입력한 단어</span><div class="big">24,318</div>
+<div class="stat"><div><b>15.2K</b>한국어</div><div><b>3.1K</b>일본어</div><div><b>6.0K</b>영어</div></div></div>
+<div class="card"><div style="display:flex"><b>사전</b><span style="margin-left:auto;color:var(--dim)">모두 보기 ›</span></div>
+<div class="li"><em>✦</em>코모리테<small>자동</small></div><div class="li"><em>✎</em>CIZMO<small>직접</small></div><div class="li"><em>✦</em>시즈모은<small>자동</small></div><div class="li"><em>✦</em>신주쿠<small>자동</small></div><div class="li"><em>✎</em>오르카<small>직접</small></div></div></div>
+<div class="tabs"><b class="on"><i>⌂</i>홈</b><b><i>▤</i>사전</b><b><i>⌨</i>연습</b><b><i>⚙</i>설정</b></div></div></div>
+
+<div class="col"><p class="cap">사전</p><p class="sub">자동으로 배운 단어와 직접 넣은 단어. 검색·추가·선택 삭제.</p>
+<div class="ph"><div class="pad"><div style="display:flex;align-items:center"><p class="h1">사전</p><span style="margin-left:auto;font-size:15px">⌕ &nbsp;⋯</span></div>
+<div class="chips"><span class="chip on">모두</span><span class="chip">✦ 자동 추가</span><span class="chip">✎ 직접 추가</span></div>
+<div class="card"><div class="li"><em>✦</em>코모리테</div><div class="li"><em>✎</em>CIZMO</div><div class="li"><em>✦</em>시즈모은</div><div class="li"><em>✦</em>신주쿠</div><div class="li"><em>✎</em>오르카</div><div class="li"><em>✦</em>AXD</div><div class="li"><em>✦</em>Qwen</div><div class="li"><em>✦</em>인스파이어 리조트</div></div></div>
+<span class="fab">+</span>
+<div class="tabs"><b><i>⌂</i>홈</b><b class="on"><i>▤</i>사전</b><b><i>⌨</i>연습</b><b><i>⚙</i>설정</b></div></div></div>
+
+<div class="col"><p class="cap">연습</p><p class="sub">써 보는 칸과 예문. 예문을 누르면 쳐야 할 키가 보입니다.</p>
+<div class="ph"><div class="pad" style="padding-bottom:160px"><p class="h1">연습</p>
+<div class="field">우리 나라<span style="color:var(--green)">|</span></div>
+<p class="sec" style="margin-left:0">따라 쳐 보기</p>
+<div class="chips"><span class="chip g">안녕하세요</span><span class="chip g">hello</span><span class="chip g">ありがとう</span><span class="chip g">github에</span></div>
+<div class="card" style="padding:8px 10px"><span class="hint">이렇게 치세요</span><div style="font-family:var(--font-mono,monospace);font-size:13px">dkssudgktpdy</div></div></div>
+<div class="kb"><div><u></u><u></u><u></u><u></u><u></u><u></u><u></u><u></u><u></u><u></u></div><div><u></u><u></u><u></u><u></u><u></u><u></u><u></u><u></u><u></u></div><div><u></u><u></u><u></u><u></u><u></u><u></u><u></u></div><div><u></u><u></u><u class="w"></u><u></u><u></u></div></div></div></div>
+
+<div class="col"><p class="cap">설정</p><p class="sub">지금 한 화면에 늘어선 항목을 묶음별 하위 화면으로.</p>
+<div class="ph"><div class="pad"><p class="h1">설정</p>
+<p class="sec">키보드</p><div class="card" style="margin-top:4px;padding:2px 12px"><div class="set">주 사용 언어<small>한 · 영</small></div><div class="set">입력 옵션<small></small></div><div class="set">추천과 교정<small></small></div><div class="set">키보드 모양<small>기본</small></div><div class="set">진동과 소리<small></small></div></div>
+<p class="sec">개인 설정</p><div class="card" style="margin-top:4px;padding:2px 12px"><div class="set">텍스트 단축어<small>3</small></div><div class="set">오타 도움<small></small></div><div class="set">오타 기록<small></small></div></div>
+<p class="sec">지원</p><div class="card" style="margin-top:4px;padding:2px 12px"><div class="set">키보드 켜는 법<small></small></div><div class="set">개인정보 · 라이선스<small></small></div></div></div>
+<div class="tabs"><b><i>⌂</i>홈</b><b><i>▤</i>사전</b><b><i>⌨</i>연습</b><b class="on"><i>⚙</i>설정</b></div></div></div>
+</div>
+<p class="note">문구는 기기 언어에 따라 한국어·일본어·영어로 나옵니다. 색과 모양은 기획서의 크림색 바탕·짙은 녹색·주황 선택 탭을 따랐습니다.</p>
+</body></html>

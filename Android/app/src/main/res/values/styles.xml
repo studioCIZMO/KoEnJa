@@ -1,1 +1,3 @@
-<resources><style name="Settings" parent="android:Theme.Material.Light.DarkActionBar" /></resources>
+<resources><style name="Settings" parent="android:Theme.Material.Light.NoActionBar">
+    <item name="android:colorAccent">#1F4A3D</item><item name="android:windowBackground">@color/paper</item>
+</style><color name="paper">#F6F3EA</color></resources>

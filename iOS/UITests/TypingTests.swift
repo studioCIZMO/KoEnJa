@@ -12,13 +12,20 @@ final class TypingTests: XCTestCase {
         app = XCUIApplication()
         app.launchArguments = ["-focusTry"]
         app.launch()
-        let preset = app.buttons["한국어 > 일본어 > 영어"]
-        if preset.waitForExistence(timeout: 2) { preset.tap() }
-        XCTAssertTrue(app.textFields["tryField"].waitForExistence(timeout: 5))
-        // Japanese among the languages (an earlier setup may have left it out).
-        let addJapanese = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] '일본어' OR label CONTAINS '日本語' OR label CONTAINS[c] 'Japanese'"))
-            .matching(NSPredicate(format: "label CONTAINS '추가' OR label CONTAINS[c] 'add' OR label CONTAINS '追加'")).firstMatch
-        if addJapanese.exists { addJapanese.tap(); app.textFields["tryField"].tap() }
+        app.passFirstRun(preset: "한국어 > 일본어 > 영어")
+        XCTAssertTrue(app.textFields["tryField"].waitForExistence(timeout: 5)) // -focusTry opens 연습
+        // Japanese among the languages (an earlier setup may have left it out; 연습 shows its
+        // example only when it is on): 설정 › 주 사용 언어.
+        if !app.buttons["ありがとう"].exists {
+            app.buttons["doneTyping"].tap() // the keyboard goes, the tab bar is back
+            app.openTab("settings")
+            app.buttons["settings.languages"].tap()
+            let addJapanese = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] '일본어' OR label CONTAINS '日本語' OR label CONTAINS[c] 'Japanese'"))
+                .matching(NSPredicate(format: "label CONTAINS '추가' OR label CONTAINS[c] 'add' OR label CONTAINS '追加'")).firstMatch
+            if addJapanese.waitForExistence(timeout: 3) { addJapanese.tap() }
+            app.openTab("practice")
+            app.textFields["tryField"].tap()
+        }
         sleep(2) // the keyboard comes up
         // System keyboards show their keys to accessibility, 한영일 (another app's) doesn't.
         for _ in 0..<4 where app.keyboards.firstMatch.exists {

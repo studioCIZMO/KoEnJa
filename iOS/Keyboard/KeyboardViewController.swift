@@ -6,12 +6,23 @@ import UIKit
 /// per word, the 한/あ/A key cycles a word that came out in the wrong language.
 /// Japanese converts to kanji with Space (AzooKey); the bar above the keys shows the candidates.
 final class KeyboardViewController: UIInputViewController {
-    private lazy var client = ProxyClient(proxy: textDocumentProxy)
+    private lazy var client: ProxyClient = {
+        let client = ProxyClient(proxy: textDocumentProxy)
+        client.wordCommitted = { [unowned self] in countWord() }
+        return client
+    }()
     /// The engine is shared by every controller: iOS keeps old keyboard controllers alive (each
     /// coming up of the keyboard made a new one, +1-2 MB each on device), so a controller holds
     /// only its keys, and drops them when it goes off screen (azooKey keeps all but the controller
     /// static too). `preferences` is what the engine was built for; the app may have changed it.
     private static var preferences: LanguagePreferences?
+    /// Full Access as the session was built for: it decides where the dictionary is (makeSession).
+    private static var fullAccess: Bool?
+    /// The app changed the dictionary while a keyboard is up (SharedDictionary.changed): read it again.
+    private static let watchingDictionary: Void = CFNotificationCenterAddObserver(
+        CFNotificationCenterGetDarwinNotifyCenter(), nil,
+        { _, _, _, _, _ in DispatchQueue.main.async { KeyboardViewController.session?.engine.reload() } },
+        SharedDictionary.changed.rawValue, nil, .deliverImmediately)
     private static var session: InputSession!
     private static var heuristic: HeuristicEngine!
     private var session: InputSession { Self.session }
@@ -99,14 +110,17 @@ final class KeyboardViewController: UIInputViewController {
         DispatchQueue.main.async { warmed = true }
     }
 
+    /// `fullAccess`: the dictionary is the App Group's, which the app lists and edits
+    /// (SharedDictionary); without it the extension can't write there and keeps its own.
     static func makeSession(converter: JapaneseConverter?, preferences: LanguagePreferences,
-                            heuristic: HeuristicEngine? = nil) -> InputSession {
+                            heuristic: HeuristicEngine? = nil, fullAccess: Bool = false) -> InputSession {
         let heuristic = heuristic ?? makeHeuristic(preferences: preferences)
         let japanese = heuristic.japanese
         let engine = DictionaryEngine(base: SplittingEngine(base: heuristic, english: heuristic.english,
                                                             korean: heuristic.korean, japanese: heuristic.segmenter),
                                       english: heuristic.english, korean: heuristic.korean,
-                                      japaneseParticles: heuristic.segmenter != nil)
+                                      japaneseParticles: heuristic.segmenter != nil,
+                                      storeURL: SharedDictionary.keyboardStore(old: DictionaryEngine.defaultStoreURL, fullAccess: fullAccess))
         // Kana while typing, candidates in the bar above, as on the system's Japanese keyboard
         // (live conversion off by default: it guessed whole phrases wrong, はなしま → 話魔).
         let session = InputSession(engine: engine, converter: converter, japaneseEnabled: japanese != nil,
@@ -222,14 +236,19 @@ final class KeyboardViewController: UIInputViewController {
         super.viewWillAppear(animated)
         KeyboardSaved.note()
         let current = LanguagePreferences.load()
-        if current != Self.preferences {
-            Self.preferences = current
+        _ = Self.watchingDictionary
+        if current != Self.preferences || hasFullAccess != Self.fullAccess {
+            (Self.preferences, Self.fullAccess) = (current, hasFullAccess)
             Self.converter?.save()
             if current.japanese, Self.converter == nil { Self.converter = AzooKeyConverter() }
             Self.heuristic = Self.makeHeuristic(preferences: current)
-            Self.session = Self.makeSession(converter: converter, preferences: current, heuristic: heuristic)
+            Self.session = Self.makeSession(converter: converter, preferences: current, heuristic: heuristic, fullAccess: hasFullAccess)
             applySensitive()
             DispatchQueue.global(qos: .userInitiated).async { Self.warmUp(current) }
+        } else {
+            // The app may have added or removed words since: without this they wouldn't apply,
+            // and the next word learned here would write the old list back over them.
+            session.engine.reload()
         }
         if keyStack == nil {
             Self.scale = currentScale
@@ -886,7 +905,14 @@ final class KeyboardViewController: UIInputViewController {
     /// The keys `touches` are for (the session's keys when they were last matched).
     private var touchKeys = ""
     private(set) var calibration = TouchCalibration()
-    private var sensitive = false
+    var sensitive = false
+
+    /// A word went in (ProxyClient.wordCommitted, once per word): counted by its language for the
+    /// app's home screen. Only the count, and not in a password field.
+    private func countWord() {
+        guard !sensitive, let language = session.lastTrace?.decision.language else { return }
+        WordCounts.add(language)
+    }
     private static var shortcuts: [String: String] = [:]
     /// How far toward a neighbor key (0 the typed key's center, 1 the neighbor's) a touch must lie
     /// for the neighbor's word to be offered when the typed word is fine (Android's value).

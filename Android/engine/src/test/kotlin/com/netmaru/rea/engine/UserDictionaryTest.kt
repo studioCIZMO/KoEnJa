@@ -86,4 +86,73 @@ class UserDictionaryTest {
         engine.used("so", Language.KOREAN)
         assertTrue(file.readText() != saved)
     }
+
+    private fun engine(file: java.io.File?): DictionaryEngine {
+        val trilingual = HeuristicEngine(korean = KoreanModel(), japanese = JapaneseModel.shared)
+        return DictionaryEngine(SplittingEngine(trilingual, trilingual.english, japanese = trilingual.segmenter), storeFile = file, today = { day })
+    }
+
+    /** A word added by hand decides its keys, replaces a learned one, and goes when removed. */
+    @Test
+    fun addAndRemove() {
+        val engine = engine(null)
+        engine.learn("tori", Language.ENGLISH, Language.JAPANESE)
+        engine.add("tori", Language.JAPANESE)
+        engine.add("cizmo", Language.ENGLISH)
+        engine.add("", Language.ENGLISH)
+        assertEquals(listOf("tori", "cizmo"), engine.dictionary.map { it.keys })
+        assertTrue(engine.dictionary.all { it.source == UserDictionary.Source.USER && it.wins })
+        assertEquals("とり", engine.decide("tori", DecisionContext()).output)
+        assertEquals("added", engine.decide("cizmo", DecisionContext()).explanation)
+        engine.learn("cizmo", Language.KOREAN, Language.ENGLISH) // corrections don't change a word added by hand
+        assertEquals(Language.ENGLISH, engine.learned["cizmo"])
+        engine.remove(listOf("tori", "nothing"))
+        assertEquals(listOf("cizmo"), engine.dictionary.map { it.keys })
+        assertEquals("시즈모", UserDictionary.reading("tlwmah", Language.KOREAN))
+        assertEquals("こんにちは", UserDictionary.reading("konnnichiha", Language.JAPANESE))
+    }
+
+    /** The app edits the file while the keyboard's engine is over it: the keyboard reads the edit
+     *  when it next comes up, and what it learns afterwards (or before looking) keeps the edit. */
+    @Test
+    fun editsElsewhereAreReadAndKept() {
+        val file = kotlin.io.path.createTempDirectory("koenja-dict").resolve("learning.txt").toFile()
+        val keyboard = engine(file)
+        keyboard.learn("so", Language.KOREAN, Language.ENGLISH)
+        keyboard.learn("so", Language.KOREAN, Language.ENGLISH)
+        DictionaryEngine.edit(file, day) { it.add("cizmo", Language.ENGLISH); it.remove(listOf("so")) }
+        assertEquals(listOf("cizmo"), DictionaryEngine.entries(file, day).map { it.keys })
+        assertEquals(Language.KOREAN, keyboard.learned["so"]) // not looked yet
+        // a correction before the keyboard came up again: written over the app's edit, not instead of it
+        keyboard.learn("tori", Language.ENGLISH, Language.JAPANESE)
+        assertEquals(listOf("cizmo", "tori"), DictionaryEngine.entries(file, day).map { it.keys })
+        assertNull(keyboard.learned["so"])
+        assertEquals("added", keyboard.decide("cizmo", DecisionContext()).explanation)
+        // and the other way: a second engine's change reaches this one at reloadIfChanged
+        engine(file).add("orca", Language.ENGLISH)
+        assertNull(keyboard.entry("orca"))
+        keyboard.reloadIfChanged()
+        assertEquals(UserDictionary.Source.USER, keyboard.entry("orca")?.source)
+        val saved = file.readText()
+        DictionaryEngine.edit(file, day) { it.remove(listOf("nothing")) } // nothing changed: nothing written
+        assertEquals(saved, file.readText())
+    }
+
+    /** The keyboard's word counts: each word's language once as it ends, none inside a URL. */
+    @Test
+    fun wordEndsAreTold() {
+        val field = GoldenTest.Field()
+        val session = InputSession(engine(null))
+        val ended = mutableListOf<Language>()
+        session.onWordEnd = { ended += it }
+        for (ch in "dkssud hello konnnichiha") {
+            val key = if (ch.isLetter()) InputSession.Key.Letter(ch) else InputSession.Key.Printable(ch)
+            if (!session.handle(key, field)) field.insertText(ch.toString(), null)
+        }
+        assertEquals(listOf(Language.KOREAN, Language.ENGLISH), ended)
+        session.commit(field)
+        assertEquals(listOf(Language.KOREAN, Language.ENGLISH, Language.JAPANESE), ended)
+        session.commit(field) // nothing being typed: nothing ends
+        assertEquals(3, ended.size)
+    }
 }

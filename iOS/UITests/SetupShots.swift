@@ -12,10 +12,15 @@ final class SetupShots: XCTestCase {
         }
         let app = XCUIApplication()
         app.launch()
-        let preset = app.buttons["한국어 + 영어"] // the first-run sheet
-        if preset.waitForExistence(timeout: 3) { preset.tap() }
+        app.passFirstRun()
+        // On the home page until the keyboard is on (a fresh simulator); else 설정 › 키보드 켜는 법.
         let open = app.buttons["openSettings"]
-        while !open.isHittable { app.swipeUp() }
+        if !open.waitForExistence(timeout: 3) {
+            app.openTab("settings")
+            app.buttons["settings.guide"].tap()
+            XCTAssertTrue(open.waitForExistence(timeout: 5))
+        }
+        for _ in 0..<6 where !open.isHittable { app.swipeUp() }
         open.tap()
 
         let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")

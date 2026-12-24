@@ -521,6 +521,113 @@ final class KeyboardTests: XCTestCase {
         window.rootViewController = nil
     }
 
+    /// The home screen's counts: each word typed counts once under its language (a mixed word as
+    /// Korean), a word still being typed or deleted doesn't, and nothing counts in a password field.
+    func testWordsAreCountedOncePerLanguage() {
+        let saved = LanguagePreferences.load(), configured = LanguagePreferences.isConfigured
+        Self.all.save()
+        defer { if configured { saved.save() } else { LanguagePreferences.defaults?.removeObject(forKey: "languages") } }
+        func counts() -> [Int] { [.korean, .english, .japanese].map { WordCounts.count($0) } }
+        let keyboard = KeyboardViewController()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 237))
+        window.rootViewController = keyboard
+        window.makeKeyAndVisible()
+        keyboard.view.layoutIfNeeded()
+        func type(_ words: String) { for k in words { keyboard.tap(k == " " ? "space" : String(k)) } }
+        let start = counts()
+        defer { for (language, count) in zip([LanguagePreferences.Language.korean, .english, .japanese], start) {
+            LanguagePreferences.defaults?.set(count, forKey: WordCounts.key(language))
+        } }
+        type("dkssudgktpdy hello githubdp ")
+        XCTAssertEqual(counts(), [start[0] + 2, start[1] + 1, start[2]])
+        type("hel") // not a word yet
+        for _ in 0..<3 { keyboard.tap("⌫") }
+        type("  ")
+        XCTAssertEqual(counts(), [start[0] + 2, start[1] + 1, start[2]])
+        keyboard.sensitive = true
+        type("hello dkssud ")
+        XCTAssertEqual(counts(), [start[0] + 2, start[1] + 1, start[2]], "a password field is not counted")
+        window.rootViewController = nil
+
+        let scratch = UserDefaults(suiteName: "wordCountsTest")!
+        defer { scratch.removePersistentDomain(forName: "wordCountsTest") }
+        for language in [Language.japanese, .mixed, .korean, .english] { WordCounts.add(language, defaults: scratch) }
+        XCTAssertEqual([.korean, .english, .japanese].map { WordCounts.count($0, defaults: scratch) }, [2, 1, 1])
+    }
+
+    /// The app's examples (the intro, 연습) show keys that really type the text beside them.
+    func testExamplesTypeWhatTheyShow() {
+        for example in TypingExample.all {
+            let session = KeyboardViewController.makeSession(converter: nil, preferences: Self.all)
+            let proxy = FakeProxy(), client = ProxyClient(proxy: proxy)
+            session.activate(app: nil)
+            type(example.keys + " ", into: session, client)
+            session.commit(client: client)
+            XCTAssertEqual(proxy.text.trimmingCharacters(in: .whitespaces), example.text, example.keys)
+        }
+    }
+
+    /// 사전 › +: a word as written becomes the keys that type it and its language.
+    func testAddedWordKeysAndLanguage() {
+        func entry(_ word: String, japanese: Bool = false) -> [String?]? {
+            SharedDictionary.entry(for: word, japanese: japanese).map { [$0.keys, $0.language?.rawValue, $0.text, $0.source.rawValue] }
+        }
+        XCTAssertEqual(entry(" 깃허브 "), ["rltgjqm", "korean", nil, "user"])
+        XCTAssertEqual(entry("CIZMO"), ["cizmo", "english", "CIZMO", "user"])
+        XCTAssertEqual(entry("hello"), ["hello", "english", nil, "user"])
+        XCTAssertEqual(entry("Shinjuku", japanese: true), ["shinjuku", "japanese", nil, "user"])
+        for word in ["", "  ", "신 주쿠", "abc1", "깃hub", "ㅋㅋ", "しんじゅく", String(repeating: "a", count: 33)] {
+            XCTAssertNil(entry(word), word)
+        }
+        XCTAssertNil(entry("しんじゅく", japanese: true))
+        XCTAssertNil(entry("신주쿠", japanese: true))
+        XCTAssertEqual(SharedDictionary.entry(for: "CIZMO").map(SharedDictionary.display), "CIZMO")
+        XCTAssertEqual(SharedDictionary.entry(for: "shinjuku", japanese: true).map(SharedDictionary.display), "しんじゅく")
+    }
+
+    /// The dictionary moves from the keyboard's own container to the App Group: merged in once
+    /// the group is usable (Full Access), the group's entries winning; left alone without it.
+    func testDictionaryMovesToTheGroup() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("old"), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let old = folder.appendingPathComponent("old/dictionary.json"), group = folder.appendingPathComponent("dictionary.json")
+        func write(_ entries: [UserDictionary.Entry], to url: URL) throws { try UserDictionary(entries).encoded()!.write(to: url) }
+        let learned = UserDictionary.Entry(keys: "chrao", language: .korean, source: .learned, strength: .sure, last: "2026-12-01")
+        try write([learned, UserDictionary.Entry(keys: "hoge", language: .japanese, source: .user)], to: old)
+
+        // Nothing in the group yet: the old file's words are copied as they are.
+        XCTAssertEqual(SharedDictionary.keyboardStore(group: group, old: old, fullAccess: false), old)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: group.path), "no Full Access: nothing moves")
+        XCTAssertEqual(SharedDictionary.keyboardStore(group: nil, old: old, fullAccess: true), old)
+        XCTAssertEqual(SharedDictionary.keyboardStore(group: group, old: old, fullAccess: true), group)
+        XCTAssertEqual(SharedDictionary.load(group)?.entries.map(\.keys), ["chrao", "hoge"])
+        XCTAssertEqual(SharedDictionary.load(group)?.entries.first, learned, "strength and date survive")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: old.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: old.path + ".migrated"))
+        XCTAssertEqual(SharedDictionary.keyboardStore(group: group, old: old, fullAccess: true), group)
+
+        // Words learned while Full Access was off join the group's; the group's own entry stays.
+        try write([UserDictionary.Entry(keys: "hoge", language: .english, source: .learned, strength: .sure, last: "2026-12-02"),
+                   UserDictionary.Entry(keys: "rltgjqm", language: .korean, source: .user)], to: old)
+        XCTAssertEqual(SharedDictionary.keyboardStore(group: group, old: old, fullAccess: true), group)
+        let merged = try XCTUnwrap(SharedDictionary.load(group)).entries
+        XCTAssertEqual(merged.map(\.keys), ["chrao", "hoge", "rltgjqm"])
+        XCTAssertEqual(merged[1].language, .japanese)
+
+        // The app's edits: read, change, write.
+        SharedDictionary.update(group) { $0.add(SharedDictionary.entry(for: "CIZMO")!); $0.remove(merged[0].id) }
+        XCTAssertEqual(SharedDictionary.load(group)?.entries.map(\.keys), ["hoge", "rltgjqm", "cizmo"])
+
+        // An unreadable group file is neither merged into nor written by the app.
+        try Data("not json".utf8).write(to: group)
+        try write([learned], to: old)
+        XCTAssertEqual(SharedDictionary.keyboardStore(group: group, old: old, fullAccess: true), group)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: old.path), "the old file stays until it can be merged")
+        XCTAssertNil(SharedDictionary.update(group) { $0.add(learned) })
+        XCTAssertEqual(try Data(contentsOf: group), Data("not json".utf8))
+    }
+
     /// 123 shows the first symbol page; the shift key then flips to the second (#+=) page and back;
     /// ABC returns to letters. Both pages cover all 26 letter keys.
     func testSecondSymbolPage() {

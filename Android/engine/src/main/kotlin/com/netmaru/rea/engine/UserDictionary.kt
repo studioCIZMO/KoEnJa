@@ -13,7 +13,7 @@ import java.time.temporal.ChronoUnit
  * word switched once to another reading notes it ([Entry.next]): switched there again, that reading
  * is remembered instead; typed as remembered, the note goes.
  *
- * Not ported (the macOS settings window's): text entries, entries limited to apps, add/remove/pin,
+ * Not ported (the macOS settings window's): text entries, entries limited to apps, pin,
  * lexicon.json migration (the old learning file's lines are read instead, see [DictionaryEngine]).
  */
 class UserDictionary(entries: List<Entry> = emptyList()) {
@@ -92,6 +92,16 @@ class UserDictionary(entries: List<Entry> = emptyList()) {
         return true
     }
 
+    /** Adds a word by hand, replacing any entry with its keys (a learned word becomes the user's). */
+    fun add(keys: String, language: Language) {
+        if (keys.isEmpty()) return
+        entries.removeAll { it.keys == keys }
+        entries.add(Entry(keys, language, Source.USER))
+    }
+
+    /** Removes the entries with these keys, added or learned. Returns true when something was removed. */
+    fun remove(keys: Collection<String>): Boolean = entries.removeAll { it.keys in keys }
+
     /** Removes the keys' learned entries, leaving a word added by hand. Returns true when something was removed. */
     fun forgetLearned(keys: String): Boolean = entries.removeAll { it.keys == keys && it.source == Source.LEARNED }
 
@@ -105,6 +115,14 @@ class UserDictionary(entries: List<Entry> = emptyList()) {
         const val WEAK_LIFETIME = 30
         /** Longer tokens aren't learned: a sentence switched as one token isn't a word. */
         const val LONGEST_LEARNED = 20
+
+        /** What an entry writes: the keys in its language (Swift's `UserDictionary.reading`). */
+        fun reading(keys: String, language: Language): String = when (language) {
+            Language.ENGLISH -> keys
+            Language.KOREAN -> HangulComposer.compose(keys)?.text ?: keys
+            Language.MIXED -> MixedWord.split(keys)?.text ?: keys
+            Language.JAPANESE -> RomajiComposer.compose(keys).text
+        }
     }
 }
 
@@ -129,7 +147,9 @@ class DictionaryEngine(
 ) : DecisionEngine {
     /** For keys that read as a Korean word, or one with a particle, as a whole (놈들을, not sha들을). */
     private val splitter = ParticleSplitter(english, korean)
-    private val store = read(storeFile, today())
+    /** [version] when the file was last read or written here. */
+    private var seen = version.get()
+    private var store = read(storeFile, today())
     /** The entries by keys, so each key typed looks its keys (and the fronts a particle may follow) up. */
     private var byKeys: Map<String, UserDictionary.Entry> = store.entries.associateBy { it.keys }
     /** Off in a password field (or one that asks for no learning): corrections there teach nothing. */
@@ -137,6 +157,38 @@ class DictionaryEngine(
 
     /** Language entries that win: keys → language. */
     val learned: Map<String, Language> @Synchronized get() = store.entries.filter { it.wins }.associate { it.keys to it.language }
+
+    /** Every entry, weak ones too, in the file's order (Swift's `dictionary.entries`). */
+    val dictionary: List<UserDictionary.Entry> get() { reloadIfChanged(); return synchronized(this) { store.entries.toList() } }
+
+    /** Re-reads the file (after the app, or another engine over it, changed it). */
+    fun reload() {
+        val file = storeFile ?: return
+        synchronized(this) {
+            seen = version.get()
+            store = read(file, today())
+            byKeys = store.entries.associateBy { it.keys }
+        }
+    }
+
+    /** [reload], if the file was written since this engine read or wrote it: when the keyboard comes
+     *  up, and before every change here, so one made elsewhere is neither missed nor written over. */
+    fun reloadIfChanged() { if (storeFile != null && seen != version.get()) reload() }
+
+    /** Adds a word by hand, or makes the one with its keys the user's. */
+    fun add(keys: String, language: Language) = change { it.add(keys, language) }
+
+    /** Removes the entries with these keys, added or learned. */
+    fun remove(keys: Collection<String>) = change { it.remove(keys) }
+
+    private fun change(edit: (UserDictionary) -> Unit) {
+        reloadIfChanged()
+        persist(synchronized(this) {
+            val before = store.entries.toList()
+            edit(store)
+            changed(before)
+        })
+    }
 
     /** The entry for keys, weak ones too (tests: Swift's `UserDictionary.languageEntry(for:)`). */
     internal fun entry(keys: String): UserDictionary.Entry? = synchronized(this) { byKeys[keys] }
@@ -220,6 +272,7 @@ class DictionaryEngine(
      *  going back to the engine's choice doesn't forget it. */
     fun learn(keys: String, language: Language, engineChoice: Language? = null, korean: Boolean = true, japanese: Boolean = true) {
         if (!learning) return
+        reloadIfChanged()
         val shown = engineChoice ?: decide(keys, DecisionContext(korean = korean)).language
         val own = ownDecision(keys, DecisionContext(korean = korean)).language
         val day = today()
@@ -242,6 +295,7 @@ class DictionaryEngine(
     /** The word went in as [language] without a correction: a weak entry saying so stays. */
     fun used(keys: String, language: Language) {
         if (!learning) return
+        reloadIfChanged()
         val day = today()
         persist(synchronized(this) {
             val before = store.entries.toList()
@@ -260,24 +314,45 @@ class DictionaryEngine(
         val file = storeFile ?: return
         snapshot ?: return
         write(file, snapshot)
+        seen = version.incrementAndGet()
     }
 
-    private companion object {
+    companion object {
+        /** Counts every dictionary file written in this process, so the engines over a file (the
+         *  keyboard's, the app's) know to re-read it.
+         *  ponytail: one process and one thread (the app and the keyboard both write on the main
+         *  thread); a file lock and the file's modification time if that ever changes. */
+        private val version = java.util.concurrent.atomic.AtomicLong()
+
+        /** The file's entries without an engine (the app's word list). */
+        fun entries(file: File, today: LocalDate = LocalDate.now()): List<UserDictionary.Entry> = read(file, today).entries.toList()
+
+        /** Changes the file's dictionary without an engine (the app's word list); engines over the
+         *  file re-read it at their next [reloadIfChanged]. */
+        @Synchronized fun edit(file: File, today: LocalDate = LocalDate.now(), change: (UserDictionary) -> Unit) {
+            val dictionary = read(file, today)
+            val before = dictionary.entries.toList()
+            change(dictionary)
+            if (dictionary.entries == before) return
+            write(file, text(dictionary.entries))
+            version.incrementAndGet()
+        }
+
         /** The tail as one of the particles and endings that attach to a word (에, 를, 에서, 했어). */
-        fun koreanParticle(tail: String): String? {
+        private fun koreanParticle(tail: String): String? {
             if (tail.isEmpty() || !DubeolsikLayout.startsSyllable(tail[0])) return null
             val composed = HangulComposer.compose(tail) ?: return null
             return composed.text.takeIf { composed.strayJamo.isEmpty() && it in MixedWord.suffixes }
         }
 
         /** The tail as a Japanese particle (で, に, から). */
-        fun japaneseParticle(tail: String): String? {
+        private fun japaneseParticle(tail: String): String? {
             val composed = RomajiComposer.compose(tail)
             return composed.text.takeIf { composed.isClean && it in JapaneseSegmenter.trailingParticles }
         }
 
         /** Unreadable lines (hand-edited, or from a newer version) are skipped; expired weak entries dropped. */
-        fun read(file: File?, today: LocalDate): UserDictionary {
+        private fun read(file: File?, today: LocalDate): UserDictionary {
             val entries = ArrayList<UserDictionary.Entry>()
             file?.takeIf { it.isFile }?.forEachLine { line ->
                 val parts = line.split('\t')
@@ -295,14 +370,14 @@ class DictionaryEngine(
             return UserDictionary(entries).apply { if (dropExpired(today) && file != null) write(file, text(this.entries)) }
         }
 
-        fun text(entries: List<UserDictionary.Entry>) = buildString {
+        private fun text(entries: List<UserDictionary.Entry>) = buildString {
             for (e in entries) {
                 val kind = e.strength?.name?.lowercase() ?: "user"
                 append("$kind\t${e.keys}\t${e.language.raw}${e.last?.let { "\t$it" } ?: ""}${e.next?.let { "\t${it.raw}" } ?: ""}\n")
             }
         }
 
-        fun write(file: File, text: String) {
+        private fun write(file: File, text: String) {
             runCatching {
                 file.parentFile?.mkdirs()
                 val temp = File(file.path + ".tmp")

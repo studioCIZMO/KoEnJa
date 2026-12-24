@@ -20,6 +20,10 @@ final class ProxyClient: TextClient {
     /// The word being composed, already in the document before the cursor.
     private(set) var marked = ""
 
+    /// The word being composed turned into committed text: once per word typed (not for a word
+    /// already in the document that is switched or fixed afterwards, nor for symbols alone).
+    var wordCommitted: (() -> Void)?
+
     init(proxy: UITextDocumentProxy) { self.proxy = proxy }
 
     /// Field diagnostics (1.0.17): time spent waiting on the host app over XPC (context reads,
@@ -65,6 +69,7 @@ final class ProxyClient: TextClient {
     func insertText(_ text: String, replacing range: NSRange?) {
         TraceLog.write("insert [\(text)] replacing \(range.map { "\($0)" } ?? "nil") \(context)")
         defer { TraceLog.write("  after \(context)") }
+        if !marked.isEmpty, text.contains(where: \.isLetter) { wordCommitted?() }
         if let range {
             deleteBack(range)
             insert(text)

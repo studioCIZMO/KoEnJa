@@ -95,3 +95,19 @@ enum KeyFeedback {
     static var sound: Bool { LanguagePreferences.defaults?.object(forKey: soundKey) as? Bool ?? true }
     static var haptics: Bool { LanguagePreferences.defaults?.object(forKey: hapticsKey) as? Bool ?? true }
 }
+
+/// Words to follow in the app (the intro's demo, 연습): the keys shown must type the text shown
+/// (KeyboardTests.testExamplesTypeWhatTheyShow). Not konnichiha: nn is always ん (こんいちは).
+struct TypingExample: Hashable {
+    let text, keys: String
+    let language: LanguagePreferences.Language
+
+    static let all = [
+        TypingExample(text: "안녕하세요", keys: "dkssudgktpdy", language: .korean),
+        TypingExample(text: "hello", keys: "hello", language: .english),
+        TypingExample(text: "ありがとう", keys: "arigatou", language: .japanese),
+        TypingExample(text: "github에", keys: "githubdp", language: .korean),
+        TypingExample(text: "오늘 meeting 있어요", keys: "dhsmf meeting dlTdjdy", language: .korean),
+        TypingExample(text: "かいぎ", keys: "kaigi", language: .japanese),
+    ]
+}
