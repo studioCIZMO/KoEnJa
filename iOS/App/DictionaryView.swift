@@ -127,14 +127,17 @@ struct DictionaryView: View {
                     .contentShape(Rectangle())
                     .onTapGesture { if selecting { selection.formSymmetricDifference([entry.id]) } }
                     .accessibilityAddTraits(selecting && selection.contains(entry.id) ? .isSelected : [])
-                    .listRowBackground(Theme.card)
+                    // One card around the rows, as tall as they are: the first and last row round it off.
+                    .listRowBackground(Theme.card.clipShape(Corners(
+                        corners: [entry.id == shown.first?.id ? [.topLeft, .topRight] : [], entry.id == shown.last?.id ? [.bottomLeft, .bottomRight] : []])))
                     .listRowSeparatorTint(Theme.line)
+                    .listRowSeparator(.hidden, edges: entry.id == shown.last?.id ? (entry.id == shown.first?.id ? .all : .bottom) : (entry.id == shown.first?.id ? .top : []))
                 }
                 .onDelete { offsets in remove(Set(offsets.map { shown[$0].id })) }
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
-            .clipShape(RoundedRectangle(cornerRadius: 18))
+            .scrollDismissesKeyboard(.interactively)
             .barSpace()
         }
     }
@@ -149,6 +152,14 @@ struct DictionaryView: View {
         read(SharedDictionary.load())
         selection = []
         if entries.isEmpty { selecting = false }
+    }
+}
+
+/// A rectangle with only some corners rounded (the card's radius).
+private struct Corners: Shape {
+    let corners: UIRectCorner
+    func path(in rect: CGRect) -> Path {
+        Path(UIBezierPath(roundedRect: rect, byRoundingCorners: corners, cornerRadii: CGSize(width: 18, height: 18)).cgPath)
     }
 }
 
