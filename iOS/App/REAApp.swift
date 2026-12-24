@@ -85,10 +85,12 @@ struct RootView: View {
 
     private enum Stage { case intro, setup, tabs }
     /// `-firstRun` (debug launches): the intro and the guide again, for screenshots (UITests/AppShots).
+    /// `introDone` lives in the app's own defaults: the App Group's can outlive a delete and reinstall.
     @State private var stage: Stage = {
-        guard ProcessInfo.processInfo.arguments.contains("-firstRun") else { return LanguagePreferences.isConfigured ? .tabs : .intro }
-        UserDefaults.standard.removeObject(forKey: "guideDismissed")
-        return .intro
+        if ProcessInfo.processInfo.arguments.contains("-firstRun") {
+            for key in ["guideDismissed", "introDone"] { UserDefaults.standard.removeObject(forKey: key) }
+        }
+        return UserDefaults.standard.bool(forKey: "introDone") ? .tabs : .intro
     }()
     @State private var tab: AppTab = RootView.focusTry ? .practice : .home
     @State private var keyboardUp = false
@@ -97,10 +99,11 @@ struct RootView: View {
         switch stage {
         case .intro: IntroView { stage = .setup }
         case .setup:
-            SetupView(order: LanguagePreferences.presets[0].order) { order in
+            SetupView(order: LanguagePreferences.isConfigured ? LanguagePreferences.load().order : LanguagePreferences.presets[0].order) { order in
                 var preferences = LanguagePreferences.load()
                 preferences.order = order
                 preferences.save()
+                UserDefaults.standard.set(true, forKey: "introDone")
                 stage = .tabs
             }
         case .tabs:
