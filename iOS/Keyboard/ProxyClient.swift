@@ -97,6 +97,12 @@ final class ProxyClient: TextClient {
         return all.substring(with: range)
     }
 
+    /// The text before the cursor no longer ends with the word being composed. No text there at
+    /// all (nil: an emptied field, as after a chat app sends the message) is the word gone too;
+    /// taking nil for "unknown" kept the sent word's keys, and the next key typed them again
+    /// (ㅎㅎ sent, then s gave "ggs").
+    private var wordGone: Bool { !(contextBefore() ?? "").hasSuffix(marked) }
+
     /// After the app says the text or selection changed: whether the word being composed is
     /// no longer right before the cursor (the user moved it, an undo, autofill). Then it's
     /// forgotten as typed, so the session can start afresh without deleting anything.
@@ -107,8 +113,7 @@ final class ProxyClient: TextClient {
     /// right after the same text again isn't noticed.
     func resetIfMovedAway() -> Bool {
         guard !marked.isEmpty else { return false }
-        let before = contextBefore()
-        guard selected()?.isEmpty == false || (before.map { !$0.hasSuffix(marked) } ?? false) else { return false }
+        guard selected()?.isEmpty == false || wordGone else { return false }
         TraceLog.write("moved away from [\(marked)] \(context)")
         marked = ""
         return true
@@ -124,7 +129,7 @@ final class ProxyClient: TextClient {
             if !text.isEmpty { insert(text) }
             return
         }
-        if let before = contextBefore(), !before.hasSuffix(marked) {
+        if wordGone {
             TraceLog.write("  stale marked [\(marked)] \(context)")
             if typingOn, !text.isEmpty { insert(text) }
             return

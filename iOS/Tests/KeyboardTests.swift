@@ -7,7 +7,8 @@ final class FakeProxy: NSObject, UITextDocumentProxy {
     var text = "", marked = ""
     /// Selected text, after `text`: typing or ⌫ replaces it, as in a real field.
     var selected = ""
-    var documentContextBeforeInput: String? { text + marked }
+    /// nil in an empty field, as real ones answer.
+    var documentContextBeforeInput: String? { (text + marked).isEmpty ? nil : text + marked }
     var documentContextAfterInput: String? { nil }
     var selectedText: String? { selected.isEmpty ? nil : selected }
     var documentInputMode: UITextInputMode? { nil }
@@ -118,6 +119,22 @@ final class KeyboardTests: XCTestCase {
         session.commitForNewContext(client: nil)
         type("s", into: session, client)
         XCTAssertEqual(proxy.text, "helloㄴ")
+    }
+
+    /// The app emptied the field under the word being composed (a chat message sent): the next
+    /// key starts a new word, the sent word's keys don't come out again (ㅎㅎ sent, s gave "ggs").
+    func testFieldEmptiedMidWord() {
+        let session = KeyboardViewController.makeSession(converter: nil, preferences: Self.all)
+        let proxy = FakeProxy(), client = ProxyClient(proxy: proxy)
+        session.activate(app: nil)
+        type("gg", into: session, client)
+        XCTAssertEqual(proxy.text, "ㅎㅎ")
+        proxy.text = ""
+        XCTAssertNil(proxy.documentContextBeforeInput)
+        XCTAssertTrue(client.resetIfMovedAway())
+        session.commitForNewContext(client: nil)
+        type("s", into: session, client)
+        XCTAssertEqual(proxy.text, "ㄴ")
     }
 
     /// Text selected right after the word being composed: the next key replaces the selection
