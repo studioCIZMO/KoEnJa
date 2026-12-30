@@ -37,12 +37,16 @@ struct LanguagePreferences: Equatable {
     var nearbyKeys = true
     var adaptToTouch = true
     var swipeSymbols = true
+    /// A ー key after l, as on the system's Japanese romaji keyboard: the middle row is then ten
+    /// keys wide like the top one (it types -, which Japanese turns into ー).
+    var longVowelKey = false
     private static let options: [(String, WritableKeyPath<Self, Bool>)] = [
         ("returnConfirmsOnly", \.returnConfirmsOnly), ("fullWidthDigits", \.fullWidthDigits),
         ("fullWidthSpace", \.fullWidthSpace), ("liveConversion", \.liveConversion),
         ("suggestions", \.suggestions), ("autocorrect", \.autocorrect),
         ("touchCorrection", \.touchCorrection), ("nextWords", \.nextWords), ("dictionary", \.dictionary),
         ("nearbyKeys", \.nearbyKeys), ("adaptToTouch", \.adaptToTouch), ("swipeSymbols", \.swipeSymbols),
+        ("longVowelKey", \.longVowelKey),
     ]
 
     /// The usual setups: who you talk to decides the pair.

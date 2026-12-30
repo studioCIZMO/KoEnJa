@@ -180,7 +180,7 @@ final class KeyboardViewController: UIInputViewController {
         let globe = needsInputModeSwitchKey
         let rows: [[(String, CGFloat)]] = [
             "qwertyuiop".map { (String($0), 1) },
-            "asdfghjkl".map { (String($0), 1) },
+            "asdfghjkl".map { (String($0), 1) } + (Self.preferences?.longVowelKey == true ? [("-", 1)] : []),
             "zxcvbnm".map { (String($0), 1) },
             [("123", 1.25)] + (globe ? [("🌐", 1.25)] : []) + [("한あA", 1.25), ("space", globe ? 3.25 : 4.5), (".", 1), ("return", 2)],
         ]
@@ -420,7 +420,7 @@ final class KeyboardViewController: UIInputViewController {
                                          hint.trailingAnchor.constraint(equalTo: button.trailingAnchor, constant: -3)])
             label(button, letter)
         } else {
-            button.configuration?.attributedTitle = Self.functionTitle(title, size: isCharacter ? 22 : 16)
+            button.configuration?.attributedTitle = Self.functionTitle(title == "-" ? "ー" : title, size: isCharacter ? 22 : 16) // the long vowel key
         }
         if title == "한あA" { switchKey = button }
         if title == "⇧" { shiftKey = button }
@@ -863,8 +863,9 @@ final class KeyboardViewController: UIInputViewController {
         // (not for a word shown as kana: its bar would have held kanji candidates and no fix)
         let kana = word.unicodeScalars.contains { (0x3040...0x30FF).contains($0.value) }
         let current = unbuilt || Self.preferences?.suggestions == false ? (kana ? nil : wordSuggestions()?.suggestions) : suggestions
-        if let fix = personalFix() ?? current?.autocorrect ?? (leftover ? Suggestions.english(word: session.keys, model: heuristic.english).autocorrect : nil),
-           !PersonalFixes.isVetoed(wrong: word, fix: fix) {
+        let personal = personalFix()
+        if let fix = personal ?? current?.autocorrect ?? (leftover ? Suggestions.english(word: session.keys, model: heuristic.english).autocorrect : nil),
+           !PersonalFixes.isVetoed(wrong: word, fix: fix), personal != nil || !touchedAway(current?.keys[fix] ?? fix) {
             TraceLog.write("AUTOCORRECT \(word) → \(fix)")
             // with how far the swapped key's touch lay toward the key put in, where one key was swapped:
             // field data on whether the touch tells a wanted fix from an unwanted one (VETO)
@@ -872,6 +873,15 @@ final class KeyboardViewController: UIInputViewController {
             if !sensitive { SlipLog.write("FIX \(word) → \(fix)" + (lean.map { String(format: " toward=%.2f", $0) } ?? "")) }
             if replaceWord(with: fix) { pendingCorrection = (word, fix, true) }
         }
+    }
+
+    /// A fix that swaps one key for another the touch lay away from (past the typed key's middle,
+    /// on its far side) is offered, not put in. The slip log (12/23–30): fixes at 0.30 or more
+    /// toward the new key were all kept; of those under -0.15 none was wanted (갈것 → 알것 twice,
+    /// 첫번째라 → 첫번째가, mbc → nbc).
+    /// ponytail: one fixed line from 20 fixes; move it as the log's FIX/VETO pairs say.
+    private func touchedAway(_ fixKeys: String) -> Bool {
+        Self.swapped(session.keys, fixKeys).flatMap { toward($0.0, $0.1, session.keys) }.map { $0 < -0.15 } ?? false
     }
 
     /// A touch near the edge of a letter key, mid-word: the neighbor wins when it makes the word
@@ -1064,12 +1074,15 @@ final class KeyboardViewController: UIInputViewController {
         suggestions = Suggestions()
         if candidates.isEmpty, Self.preferences?.suggestions != false, let (typed, found) = wordSuggestions() {
             suggestions = found
-            if let fix = personalFix() { // what this person retyped it as before, first
+            let personal = personalFix()
+            if let fix = personal { // what this person retyped it as before, first
                 suggestions.autocorrect = fix
                 if !suggestions.words.contains(fix) { suggestions.words.insert(fix, at: 0) }
             }
-            // a fix they undid the instant it landed isn't pre-selected again
-            if let a = suggestions.autocorrect, PersonalFixes.isVetoed(wrong: client.marked, fix: a) { suggestions.autocorrect = nil }
+            // a fix they undid the instant it landed isn't pre-selected again, nor one for a key
+            // touched on its far side
+            if let a = suggestions.autocorrect, PersonalFixes.isVetoed(wrong: client.marked, fix: a)
+                || (a != personal && touchedAway(suggestions.keys[a] ?? a)) { suggestions.autocorrect = nil }
             let keys = session.keys
             if found.autocorrect == nil, nearbyKeys, let language = session.lastTrace?.decision.language {
                 // a fine word, but a touch near a neighbor key: what that key would have made

@@ -197,6 +197,8 @@ final class KeyboardTests: XCTestCase {
         XCTAssertEqual(Suggestions.english(word: "Im", model: english).autocorrect, "I'm")
         XCTAssertEqual(Suggestions.english(word: "i", model: english).autocorrect, "I")
         XCTAssertNil(Suggestions.english(word: "lets", model: english).autocorrect)
+        XCTAssertNil(Suggestions.english(word: "otp", model: english).autocorrect, "three letters: offered, not put in")
+        XCTAssertNil(ko("rmdhlsms").autocorrect, "그외는: a key dropped from a well-formed word is not a fix")
         XCTAssertEqual(Set(Suggestions.neighbors["g"]!), Set("fhtyv"))
         XCTAssertTrue(Suggestions.oneSlip(String(repeating: "a", count: 65)).isEmpty)
         for word in ["teh", "wrold", "hellp"] {
@@ -520,6 +522,54 @@ final class KeyboardTests: XCTestCase {
 
 
     /// A ⌫ right after an autocorrect/personal fix logs VETO; a ⌫ after typing on does not.
+    /// A fix that swaps a key the touch lay away from is not put in (the slip log's 갈것 → 알것).
+    func testFixNotAppliedWhenTouchedAway() {
+        SlipLog.clear(); PersonalFixes.save([]); PersonalFixes.clearVetoes()
+        defer { SlipLog.clear() }
+        let keyboard = KeyboardViewController()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 237))
+        window.rootViewController = keyboard
+        window.makeKeyAndVisible()
+        keyboard.view.layoutIfNeeded()
+        // 허텔로 → 호텔로 swaps j for h, the key to its left
+        func type(jAt x: CGFloat) {
+            for k in "gjxpffh" { keyboard.tap(String(k), touch: k == "j" ? CGPoint(x: x, y: 128) : nil) }
+            keyboard.tap("space")
+        }
+        type(jAt: 235)
+        XCTAssertTrue(SlipLog.read().contains("FIX 허텔로 → 호텔로"), SlipLog.read())
+        SlipLog.clear()
+        type(jAt: 300)
+        XCTAssertFalse(SlipLog.read().contains("FIX"), SlipLog.read())
+        window.rootViewController = nil
+    }
+
+    /// The long vowel key option: a tenth key on the middle row, as wide as the others; it types -,
+    /// which Japanese makes ー inside a word.
+    func testLongVowelKey() {
+        let saved = LanguagePreferences.load(), configured = LanguagePreferences.isConfigured
+        var on = Self.all
+        on.longVowelKey = true
+        on.save()
+        defer { if configured { saved.save() } else { LanguagePreferences.defaults?.removeObject(forKey: "languages") } }
+        let keyboard = KeyboardViewController()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 237))
+        window.rootViewController = keyboard
+        window.makeKeyAndVisible()
+        keyboard.view.layoutIfNeeded()
+        let key = { (label: String) in keyboard.view.allSubviews.first { $0 is UIButton && $0.accessibilityLabel == label }! }
+        let frame = { (label: String) in key(label).convert(key(label).bounds, to: keyboard.view) }
+        XCTAssertEqual(frame("-").width, frame("q").width, accuracy: 0.5)
+        XCTAssertEqual(frame("a").minX, frame("q").minX, accuracy: 0.5, "ten keys: a sits under q")
+        XCTAssertEqual(frame("-").maxX, frame("p").maxX, accuracy: 0.5)
+        window.rootViewController = nil
+        let session = KeyboardViewController.makeSession(converter: nil, preferences: LanguagePreferences(order: [.japanese, .english]))
+        let proxy = FakeProxy(), client = ProxyClient(proxy: proxy)
+        session.activate(app: nil)
+        type("ra-me", into: session, client)
+        XCTAssertEqual(client.marked, "らーめ")
+    }
+
     func testVetoLogsAfterUndoingAFix() {
         SlipLog.clear()
         PersonalFixes.save([(wrong: "teh", right: "the", count: 3)]) // seed a deterministic fix

@@ -115,7 +115,10 @@ struct Suggestions: Equatable {
         if fixes.isEmpty, !composed.strayJamo.isEmpty {
             fixes = ranked(oneMissing(keys, letters: "abcdefghijklmnopqrstuvwxyzQWERTOP", from: 1))
         }
-        return Suggestions(words: Array(fixes.prefix(2)), autocorrect: fixes.first, keys: keysOf)
+        // A fix that only drops a key from a well-formed word is offered, not put in: the slip log's
+        // were all words written without their space (그외는 → 그이는, 보낸것 → 보낸거, 되남 → 되나).
+        let fix = fixes.first.flatMap { (keysOf[$0]?.count ?? 0) >= keys.count ? $0 : nil }
+        return Suggestions(words: Array(fixes.prefix(2)), autocorrect: fix, keys: keysOf)
     }
 
     /// Words one neighbor key away from a word that is itself fine, where `near` says the touch at
@@ -155,6 +158,8 @@ struct Suggestions: Equatable {
         "hadnt": "hadn't", "youre": "you're", "youve": "you've", "youll": "you'll", "theyre": "they're",
         "theyve": "they've", "thats": "that's", "whats": "what's", "theres": "there's",
         "shes": "she's", "hes": "he's", "itll": "it'll", "weve": "we've",
+        // the three-letter slips everyone makes; other words that short are left alone (below)
+        "teh": "the", "hte": "the", "adn": "and",
     ]
 
     /// `complete`: offer completions of a correct word; `correct`: look for the autocorrect fix.
@@ -178,7 +183,9 @@ struct Suggestions: Equatable {
         let typed = word.lowercased()
         // A name is offered, not put in: erc became Eric twice and was taken back both times.
         let named = word.first?.isUppercase == true
-        let fix = guesses.enumerated().filter { slips.contains($0.element.lowercased()) && (named || $0.element.first?.isUppercase != true) }.min { a, b in
+        // Three letters or fewer are offered, not put in: in the slip log six of seven such fixes
+        // were taken back at once (otp → top, mbc → nbc, dt → dot; こl → kohl from "kol").
+        let fix = word.count < 4 ? nil : guesses.enumerated().filter { slips.contains($0.element.lowercased()) && (named || $0.element.first?.isUppercase != true) }.min { a, b in
             func rank(_ g: String) -> (Int, Int) {
                 (model.level(g.lowercased()) ?? 99, isSubsequence(typed, of: g.lowercased()) ? 0 : 1)
             }

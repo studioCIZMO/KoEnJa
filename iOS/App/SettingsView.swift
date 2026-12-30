@@ -118,6 +118,12 @@ struct InputSettings: View {
                 Text("Mac용 Seamtype과 같은 옵션입니다. 라이브 변환을 켜면 치는 동안 한자로 바뀌고, 끄면 위쪽 막대에서 한자를 고릅니다.")
             }
             .listRowBackground(Theme.card)
+            Section {
+                Toggle("장음 키 (ー)", isOn: $preferences.longVowelKey)
+            } footer: {
+                Text("L 옆에 장음 키를 두어 글자 줄의 배치와 크기가 iPhone의 일본어 로마지 키보드와 같아집니다.")
+            }
+            .listRowBackground(Theme.card)
         }
         .themedList()
         .navigationTitle("입력 옵션")
