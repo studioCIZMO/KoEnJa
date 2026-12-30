@@ -514,7 +514,13 @@ public final class DictionaryEngine: DecisionEngine, @unchecked Sendable {
         })
     }
 
+    /// REA: no entries (a new user, or 내 사전 off on the phones): nothing to look up.
+    public var isEmpty: Bool { lock.withLock { byKeys.isEmpty } }
+
     public func decide(_ keys: String, context: DecisionContext) -> Decision {
+        // REA: the lookups below (the keys, then every front a particle could follow) find nothing
+        // in an empty dictionary; they ran on each key all the same.
+        if isEmpty { return base.decide(keys, context: context) }
         var entry = lock.withLock { self.entry(for: keys, app: context.app) }
         // Remembered as Korean, or English with a Korean particle: no reading with Korean off, so the
         // engine decides. The entry stays for where Korean is on.
@@ -670,7 +676,12 @@ public final class DictionaryEngine: DecisionEngine, @unchecked Sendable {
     public func used(_ keys: String, as language: Language) {
         guard learning else { return }
         let day = today()
-        persist(lock.withLock { store.used(keys, as: language, today: day) ? store : nil })
+        // REA: a word the dictionary doesn't have (most words) changes nothing: asked first, since
+        // going through the mutating call rebuilt the whole index on every word typed.
+        persist(lock.withLock {
+            guard store.entries.contains(where: { $0.keys == keys }) else { return nil }
+            return store.used(keys, as: language, today: day) ? store : nil
+        })
     }
 
     /// Called after a change is written (a correction learned, a word typed again), so an open

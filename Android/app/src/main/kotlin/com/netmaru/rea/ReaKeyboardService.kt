@@ -13,6 +13,7 @@ class ReaKeyboardService : InputMethodService() {
         super.onCreate()
         TRACE = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
         // the engine's word lists and trigrams, packaged as assets
+        val assets = applicationContext.assets // not this component: the engine keeps the lambda
         Resources.open = { name -> runCatching { assets.open(name) }.getOrNull() }
     }
 

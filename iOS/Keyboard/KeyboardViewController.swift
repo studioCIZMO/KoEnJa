@@ -67,7 +67,7 @@ final class KeyboardViewController: UIInputViewController {
     private var shape = KeyShape()
 
     /// Immutable syllable tables shared by every controller and splitter.
-    private static let korean = KoreanModel()
+    private static let korean = KoreanModel.shared // the one the core's splitters use too (was a second instance)
 
     /// Same engine stack as Seamtype's macOS Runtime: learned corrections, then mixed words
     /// (github에, githubで), then the heuristic. The user's language order weights the heuristic.
@@ -100,8 +100,11 @@ final class KeyboardViewController: UIInputViewController {
                 _ = plausibility(keys, heuristic)
             }
         }
+        // the spell checker's lexicons only if something will ask it (추천 단어, 자동 고침), and
+        // Korean's only with Korean on
+        guard preferences.suggestions || preferences.autocorrect else { return DispatchQueue.main.async { warmed = true } }
         let checker = UITextChecker()
-        for (word, language) in [("안녕하", "ko_KR"), ("helo", "en_US")] {
+        for (word, language) in [("안녕하", "ko_KR"), ("helo", "en_US")] where language != "ko_KR" || preferences.order.contains(.korean) {
             let range = NSRange(location: 0, length: (word as NSString).length)
             _ = checker.completions(forPartialWordRange: range, in: word, language: language)
             _ = checker.rangeOfMisspelledWord(in: word, range: range, startingAt: 0, wrap: false, language: language)
@@ -120,7 +123,9 @@ final class KeyboardViewController: UIInputViewController {
                                                             korean: heuristic.korean, japanese: heuristic.segmenter),
                                       english: heuristic.english, korean: heuristic.korean,
                                       japaneseParticles: heuristic.segmenter != nil,
-                                      storeURL: SharedDictionary.keyboardStore(old: DictionaryEngine.defaultStoreURL, fullAccess: fullAccess))
+                                      storeURL: preferences.dictionary
+                                          ? SharedDictionary.keyboardStore(old: DictionaryEngine.defaultStoreURL, fullAccess: fullAccess) : nil)
+        engine.learning = preferences.dictionary
         // Kana while typing, candidates in the bar above, as on the system's Japanese keyboard
         // (live conversion off by default: it guessed whole phrases wrong, はなしま → 話魔).
         let session = InputSession(engine: engine, converter: converter, japaneseEnabled: japanese != nil,
@@ -310,7 +315,7 @@ final class KeyboardViewController: UIInputViewController {
         // textDidChange and selectionDidChange can come before viewWillAppear has built the session
         // (1.0.8 crashed here on every launch); viewWillAppear applies this once it has.
         guard Self.session != nil else { return }
-        session.engine.learning = !sensitive
+        session.engine.learning = !sensitive && Self.preferences?.dictionary != false
         (Self.converter as? AzooKeyConverter)?.learning = !sensitive
     }
 
@@ -826,7 +831,12 @@ final class KeyboardViewController: UIInputViewController {
     /// The word being typed, fixed before Space or punctuation: a text replacement shortcut first
     /// (omw → On my way!), then the typo fix, never for a name in the lexicon.
     private func autocorrect() {
-        flushCandidates()
+        // A bar still waiting for its pause isn't built for a word that is about to go in (it
+        // was: conversion, spell checker and up to 30 buttons, then thrown away): only the
+        // fix is looked up, below.
+        let unbuilt = pendingCandidates != nil
+        pendingCandidates?.cancel()
+        pendingCandidates = nil
         let word = client.marked
         guard !word.isEmpty, !sensitive else { return } // a password is what it is
         // A word straight after . / @ : (README.md, a URL, an address) isn't one to correct.
@@ -850,7 +860,9 @@ final class KeyboardViewController: UIInputViewController {
         // Kana with romaji left over (てh) goes in as English: its typo fix too.
         let leftover = session.lastTrace?.decision.language == .japanese && word.contains(where: \.isASCII)
         // With the bar's suggestions off, the fix is looked up only here, on Space.
-        let current = Self.preferences?.suggestions == false ? wordSuggestions()?.suggestions : suggestions
+        // (not for a word shown as kana: its bar would have held kanji candidates and no fix)
+        let kana = word.unicodeScalars.contains { (0x3040...0x30FF).contains($0.value) }
+        let current = unbuilt || Self.preferences?.suggestions == false ? (kana ? nil : wordSuggestions()?.suggestions) : suggestions
         if let fix = personalFix() ?? current?.autocorrect ?? (leftover ? Suggestions.english(word: session.keys, model: heuristic.english).autocorrect : nil),
            !PersonalFixes.isVetoed(wrong: word, fix: fix) {
             TraceLog.write("AUTOCORRECT \(word) → \(fix)")

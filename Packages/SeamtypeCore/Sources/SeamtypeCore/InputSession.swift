@@ -796,10 +796,13 @@ public final class InputSession {
                 switchLearned = false
                 liveSuppressed = false
                 liveKept = nil
-                let cursor = client.selectedRange()
+                // REA: the client is asked for the cursor only after a number in Japanese (on iOS
+                // that is two round-trips to the host app, paid on the first key of every word).
                 afterNumberInJapanese = japaneseEnabled && previousLanguage == .japanese
-                    && passedRun?.text.last?.isNumber == true && cursor.location != NSNotFound
-                    && passedRunRange(endingAt: cursor.location, client) != nil
+                    && passedRun?.text.last?.isNumber == true && {
+                        let cursor = client.selectedRange()
+                        return cursor.location != NSNotFound && passedRunRange(endingAt: cursor.location, client) != nil
+                    }()
                 let before = run(client)
                 inURLRun = Self.hasURLMarker(before)
                 startsAfterHangul = before.last.map(Self.isHangul) ?? true

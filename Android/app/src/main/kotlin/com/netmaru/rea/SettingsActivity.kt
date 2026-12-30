@@ -51,6 +51,7 @@ class SettingsActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         ui = Ui(this)
+        val assets = applicationContext.assets // not this component: the engine keeps the lambda
         Resources.open = { name -> runCatching { assets.open(name) }.getOrNull() } // as the keyboard sets it
         if (!local.getBoolean("introDone", false)) {
             // someone who already turned the keyboard on (an update) has no use for the intro

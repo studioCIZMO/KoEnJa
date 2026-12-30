@@ -16,11 +16,21 @@ enum PersonalFixes {
     static let key = "personalFixes", minCount = 2, maxPairs = 500
     static let vetoKey = "vetoedFixes", maxVetoes = 300
 
+    /// The lists as last parsed, by the saved string they came from: both were split again on
+    /// every lookup (several a word, on the keyboard's main thread). The string is still read,
+    /// so a change by the app or another keyboard process is seen.
+    private static var parsed: (raw: String, list: [(wrong: String, right: String, count: Int)]) = ("", [])
+    private static var parsedVetoes: (raw: String, set: Set<String>) = ("", [])
+
     static func load() -> [(wrong: String, right: String, count: Int)] {
-        (LanguagePreferences.defaults?.string(forKey: key) ?? "").split(separator: "\n").compactMap { line in
-            let p = line.split(separator: "\t")
-            return p.count == 3 ? Int(p[2]).map { (String(p[0]), String(p[1]), $0) } : nil
+        let raw = LanguagePreferences.defaults?.string(forKey: key) ?? ""
+        if raw != parsed.raw {
+            parsed = (raw, raw.split(separator: "\n").compactMap { line in
+                let p = line.split(separator: "\t")
+                return p.count == 3 ? Int(p[2]).map { (String(p[0]), String(p[1]), $0) } : nil
+            })
         }
+        return parsed.list
     }
 
     static func save(_ list: [(wrong: String, right: String, count: Int)]) {
@@ -63,7 +73,11 @@ enum PersonalFixes {
         LanguagePreferences.defaults?.set(list.joined(separator: "\n"), forKey: vetoKey)
     }
 
-    static func isVetoed(wrong: String, fix: String) -> Bool { loadVetoes().contains("\(wrong)\t\(fix)") }
+    static func isVetoed(wrong: String, fix: String) -> Bool {
+        let raw = LanguagePreferences.defaults?.string(forKey: vetoKey) ?? ""
+        if raw != parsedVetoes.raw { parsedVetoes = (raw, Set(raw.split(separator: "\n").map(String.init))) }
+        return parsedVetoes.set.contains("\(wrong)\t\(fix)")
+    }
 
     static func clearVetoes() { LanguagePreferences.defaults?.removeObject(forKey: vetoKey) }
 

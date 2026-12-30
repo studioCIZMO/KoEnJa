@@ -29,6 +29,9 @@ struct LanguagePreferences: Equatable {
     var autocorrect = true
     var touchCorrection = true
     var nextWords = true
+    /// My dictionary (the words learned from corrections and the ones added in the app): off =
+    /// the keyboard neither reads the file nor looks words up in it nor learns; the words stay.
+    var dictionary = true
     /// Kej's typing help: words a neighbor key would have made (offered, never put in), learning
     /// where each key is touched from the ones picked, and a swipe up on a letter for its symbol.
     var nearbyKeys = true
@@ -38,7 +41,7 @@ struct LanguagePreferences: Equatable {
         ("returnConfirmsOnly", \.returnConfirmsOnly), ("fullWidthDigits", \.fullWidthDigits),
         ("fullWidthSpace", \.fullWidthSpace), ("liveConversion", \.liveConversion),
         ("suggestions", \.suggestions), ("autocorrect", \.autocorrect),
-        ("touchCorrection", \.touchCorrection), ("nextWords", \.nextWords),
+        ("touchCorrection", \.touchCorrection), ("nextWords", \.nextWords), ("dictionary", \.dictionary),
         ("nearbyKeys", \.nearbyKeys), ("adaptToTouch", \.adaptToTouch), ("swipeSymbols", \.swipeSymbols),
     ]
 

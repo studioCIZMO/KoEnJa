@@ -371,7 +371,8 @@ extension InputSession {
     /// The word goes in as the engine chose: if its dictionary entry decided that, the input
     /// menu lists it among the words the dictionary changed.
     private func noteRemembered(as language: Language) {
-        guard pinned == nil else { return }
+        // REA: only a dictionary entry sets rememberedKeys; without entries the word isn't decided again.
+        guard pinned == nil, !engine.isEmpty else { return }
         let decision = decide(partial: false)
         guard decision.language == language, let keys = decision.rememberedKeys, let count = decision.remembered else { return }
         engine.noteApplied(keys: keys, text: String(decision.output.prefix(count)), language: language)

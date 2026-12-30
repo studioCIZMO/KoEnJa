@@ -15,9 +15,10 @@ public final class EnglishModel: @unchecked Sendable {
     private let levels: [String: Int]
     /// SCOWL level of apostrophized forms (`don't`, `clem's`), matched when typed with `'`.
     private let apostropheLevels: [String: Int]
-    /// The levels a guessed inflection may take from its stem: the list's own, not `commonWords`
-    /// (nil: `levels`).
-    private let stemLevels: [String: Int]?
+    /// The levels a guessed inflection may take from its stem: the list's own, not `commonWords`.
+    /// REA (iOS memory): only the words whose level there differs from `levels` (a value of nil:
+    /// not in the list), instead of a second table of every word (~7 MB resident).
+    private let stemOverrides: [String: Int?]
     private let smoothing: Float = 0.5
     private let backoffWeight: Float = 15.0
 
@@ -117,7 +118,12 @@ public final class EnglishModel: @unchecked Sendable {
             return (levels, apostrophe)
         }
         let norm = normalized(raw)
-        stemLevels = stems.map { normalized($0).plain }
+        var overrides: [String: Int?] = [:]
+        if let stems = stems.map({ normalized($0).plain }) {
+            for (word, level) in norm.plain where stems[word] != level { overrides[word] = .some(stems[word]) }
+            for (word, level) in stems where norm.plain[word] == nil { overrides[word] = level }
+        }
+        stemOverrides = overrides
         for word in spelling ?? Array(norm.plain.keys) {
             let scalars = word.unicodeScalars
             guard !scalars.isEmpty,
@@ -218,7 +224,9 @@ public final class EnglishModel: @unchecked Sendable {
         // list itself ranks above its rarest known level: thru (50, and 35 only as one of
         // `commonWords`) + s is no word, and thrus is 소견.
         func consider(_ stem: String) {
-            if let l = (stemLevels ?? levels)[stem], l < Self.knownLevel { matched = true }
+            let level: Int?
+            if let override = stemOverrides[stem] { level = override } else { level = levels[stem] }
+            if let level, level < Self.knownLevel { matched = true }
         }
         // Stems of 3+ letters: ths isn't the+s, ehs isn't eh+s.
         // Silent-e restoration and consonant undoubling only apply to vowel-initial suffixes

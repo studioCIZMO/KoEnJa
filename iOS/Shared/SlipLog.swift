@@ -18,8 +18,19 @@ enum SlipLog {
         return f
     }()
 
+    /// The file work (open, lock, append, trim) is off the caller's thread: it ran on the
+    /// keyboard's main thread between keys, even from hit-testing. In order, one at a time.
+    private static let queue = DispatchQueue(label: "com.cizmo.koenja.sliplog", qos: .utility)
+
     static func write(_ line: @autoclosure () -> String) {
         guard let url, let data = "\(stamp.string(from: Date())) \(line())\n".data(using: .utf8) else { return }
+        queue.async { append(data, to: url) }
+    }
+
+    /// Waits for the lines written so far (the app reading the log, tests).
+    static func flush() { queue.sync {} }
+
+    private static func append(_ data: Data, to url: URL) {
         do {
             let handle = try FileHandle(forWritingTo: url)
             defer { try? handle.close() } // also releases the lock
@@ -53,12 +64,13 @@ enum SlipLog {
         excluded = (try? file.setResourceValues(values)) != nil
     }
 
-    static func read() -> String { url.flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? "" }
+    static func read() -> String { flush(); return url.flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? "" }
 
     /// Empties the log. Truncates the file in place under the same advisory lock write() takes, so a
     /// clear can't race an append or a trim-rewrite and resurrect the tail; the inode (and its backup
     /// exclusion) stays. Falls back to removeItem only if the file can't be opened for writing.
     static func clear() {
+        flush()
         guard let url else { return }
         if let handle = try? FileHandle(forWritingTo: url) {
             defer { try? handle.close() }

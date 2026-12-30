@@ -21,7 +21,7 @@ object SettingsBackup {
     const val MAX_SHORTCUT_CHARS = 20_000
 
     private val booleans = (Prefs.options + Prefs.feedback).map { it.first }.toSet() +
-        setOf("nearbyKeys", "adaptToTouch", "swipeSymbols")
+        setOf("nearbyKeys", "adaptToTouch", "swipeSymbols", "suggestions", "dictionary")
     private val strings = mapOf("languages" to 64, "shortcuts" to MAX_SHORTCUT_CHARS, TouchCalibration.KEY to 4_000)
 
     /** Replaces the settings with the file's. Every key must be one the app writes, with its type

@@ -93,6 +93,10 @@ class Typist(private val service: InputMethodService) {
     /** A password field, or one that asks for no learning: the engine and the kanji converter learn
      *  nothing from it, and no word suggestions or autocorrection either (set before [start]). */
     var sensitive = false
+    /** Settings: word suggestions and autocorrection, and the user dictionary (words learned and
+     *  added). Off = not computed, not read, not looked up, nothing learned. */
+    private var suggest = true
+    private var dictionary = true
     /** Text shortcuts from the settings: typed keys → the phrase offered for them. */
     private var shortcuts = emptyMap<String, String>()
     private val counts by lazy { Prefs.local(service) }
@@ -102,7 +106,9 @@ class Typist(private val service: InputMethodService) {
         shortcuts = Prefs.shortcuts(prefs).toMap()
         val order = Prefs.order(prefs)
         val options = Prefs.options.map { (key, _, default) -> prefs.getBoolean(key, default) }
-        val settings = "$order $options"
+        suggest = prefs.getBoolean("suggestions", true)
+        dictionary = prefs.getBoolean("dictionary", true)
+        val settings = "$order $options $dictionary"
         if (settings != built) {
             built = settings
             val converter = if (Language.JAPANESE in order) {
@@ -111,7 +117,7 @@ class Typist(private val service: InputMethodService) {
                     .also { mozc = it; thread { runCatching(it::load) } }
             } else null
             session = Engines.makeSession(order, converter, liveConversion = options[3], returnConfirmsOnly = options[0],
-                fullWidthDigits = options[1], fullWidthSpace = options[2], learningFile = File(service.filesDir, "learning.txt"))
+                fullWidthDigits = options[1], fullWidthSpace = options[2], learningFile = if (dictionary) File(service.filesDir, "learning.txt") else null)
             // word counts for the app's home screen: the language only, and nothing from a sensitive field
             session.onWordEnd = { language ->
                 if (!sensitive) WordCount.key(language).let { counts.edit().putInt(it, counts.getInt(it, 0) + 1).apply() }
@@ -120,7 +126,7 @@ class Typist(private val service: InputMethodService) {
         }
         forgetTouches()
         session.engine.reloadIfChanged() // words added or removed in the app
-        session.engine.learning = !sensitive
+        session.engine.learning = !sensitive && dictionary
         mozc?.learning = !sensitive
         session.activate()
         refresh()
@@ -230,11 +236,12 @@ class Typist(private val service: InputMethodService) {
     /** Space after a typo: the fix goes in first. Kana with romaji left over (てh) goes in as
      *  English with its fix too; a word straight after . / @ : (README.md, a URL) isn't corrected. */
     private fun autocorrect() {
+        if (sensitive || !suggest) return
         if (stale) refresh()
         val marked = client.marked
         val leftover = session.lastTrace?.decision?.language == Language.JAPANESE && marked.any { it.code < 128 }
         val attached = client.before()?.dropLast(marked.length)?.lastOrNull()?.let { !it.isLetterOrDigit() && !it.isWhitespace() } ?: false
-        if (attached || sensitive) return
+        if (attached || sensitive || !suggest) return
         val fix = suggestions.autocorrect ?: if (leftover) Suggestions.english(session.keys, splitter.english).autocorrect else null
         fix?.let(::replaceWord)
     }
@@ -283,7 +290,7 @@ class Typist(private val service: InputMethodService) {
             }
             val word = client.marked
             val trace = session.lastTrace
-            if (kanji.isEmpty() && word.isNotEmpty() && trace != null && trace.keys == session.keys && !sensitive) {
+            if (kanji.isEmpty() && word.isNotEmpty() && trace != null && trace.keys == session.keys && !sensitive && suggest) {
                 var typed = word
                 when (trace.decision.language) {
                     // the word in the language decided (the preview may still show another: てh for teh)

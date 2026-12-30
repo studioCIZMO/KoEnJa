@@ -138,6 +138,12 @@ struct SuggestionSettings: View {
                 Text("키를 칠 때마다 계산합니다. 입력이 느리게 느껴지면 꺼 보세요. 끈 기능은 계산하지 않고, 추천 단어와 자동 고침을 둘 다 끄면 맞춤법 사전도 읽지 않습니다.")
             }
             .listRowBackground(Theme.card)
+            Section {
+                Toggle("내 사전 사용", isOn: $preferences.dictionary)
+            } footer: {
+                Text("끄면 키보드가 사전 탭의 단어를 읽지도 찾지도 않고, 새로 배우지도 않습니다. 단어는 지워지지 않고 다시 켜면 돌아옵니다.")
+            }
+            .listRowBackground(Theme.card)
         }
         .themedList()
         .navigationTitle("추천과 교정")

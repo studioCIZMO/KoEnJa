@@ -125,6 +125,9 @@ final class ProxyClient: TextClient {
     /// is typing on, but not for a commit (the keyboard closing after the focus moved).
     private func replaceMarked(with text: String, typingOn: Bool = false) {
         defer { marked = "" }
+        // The word goes in as it stands (most commits): nothing to delete or insert, so the host
+        // isn't asked whether it is still there.
+        if !typingOn, text == marked { return }
         guard !marked.isEmpty else {
             if !text.isEmpty { insert(text) }
             return

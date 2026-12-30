@@ -118,3 +118,5 @@
 "개인정보 · 라이선스" = "Privacy · Licenses";
 "개인정보" = "Privacy";
 "입력한 내용은 기기 밖으로 보내지 않습니다. 입력한 단어는 개수만 세고, 사전과 오타 기록은 이 기기에만 저장됩니다. 암호 칸의 입력은 세지도 기록하지도 않습니다." = "Nothing you type leaves this device. Typed words are only counted, and the dictionary and typo log are stored on this device only. Typing in password fields is neither counted nor logged.";
+"내 사전 사용" = "Use my dictionary";
+"끄면 키보드가 사전 탭의 단어를 읽지도 찾지도 않고, 새로 배우지도 않습니다. 단어는 지워지지 않고 다시 켜면 돌아옵니다." = "Off, the keyboard neither reads nor looks up the words in the Dictionary tab, and learns no new ones. The words are kept and come back when you turn it on.";

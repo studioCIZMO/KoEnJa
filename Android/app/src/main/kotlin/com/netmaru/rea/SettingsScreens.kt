@@ -81,6 +81,13 @@ fun SettingsActivity.settingsScreen(id: String): View {
         "typing" -> ui.page {
             addView(header(tr("오타 도움", "入力の補助", "Typing assistance")))
             toggles(listOf(
+                Triple("suggestions", tr("추천 단어와 자동 고침", "候補の単語と自動修正", "Suggestions and autocorrection"), true),
+                Triple("dictionary", tr("내 사전 사용", "マイ辞書を使う", "Use my dictionary"), true),
+            ))
+            note(tr("키를 칠 때마다 계산합니다. 입력이 느리게 느껴지면 꺼 보세요. 끈 기능은 계산하지 않습니다. 내 사전을 끄면 키보드가 사전 탭의 단어를 읽지도 찾지도 않고 새로 배우지도 않습니다(단어는 지워지지 않습니다).",
+                "キーを打つたびに計算します。入力が遅く感じたらオフにしてみてください。オフの機能は計算しません。マイ辞書をオフにすると、キーボードは辞書タブの単語を読まず、探さず、新しく覚えません（単語は消えません）。",
+                "Computed on every key. If typing feels slow, try turning these off; what is off is not computed. With my dictionary off, the keyboard neither reads nor looks up the words in the Dictionary tab and learns no new ones (the words are kept)."))
+            toggles(listOf(
                 Triple("nearbyKeys", tr("주변 키 후보", "隣のキーの候補", "Nearby-key suggestions"), true),
                 Triple("adaptToTouch", tr("내 터치에 맞추기", "タッチに合わせる", "Adapt to my touch"), true),
                 Triple("swipeSymbols", tr("위로 쓸어 기호 입력", "上にスワイプで記号", "Swipe up for symbols"), true),

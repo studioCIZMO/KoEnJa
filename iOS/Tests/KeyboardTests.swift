@@ -121,6 +121,14 @@ final class KeyboardTests: XCTestCase {
         XCTAssertEqual(proxy.text, "helloㄴ")
     }
 
+    /// 내 사전 사용 off: the session's engine has no dictionary file and learns nothing.
+    func testDictionaryOff() {
+        var preferences = Self.all
+        preferences.dictionary = false
+        XCTAssertFalse(KeyboardViewController.makeSession(converter: nil, preferences: preferences).engine.learning)
+        XCTAssertTrue(KeyboardViewController.makeSession(converter: nil, preferences: Self.all).engine.learning)
+    }
+
     /// The app emptied the field under the word being composed (a chat message sent): the next
     /// key starts a new word, the sent word's keys don't come out again (ㅎㅎ sent, s gave "ggs").
     func testFieldEmptiedMidWord() {
