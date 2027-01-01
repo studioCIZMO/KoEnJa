@@ -61,6 +61,7 @@ kinouemailwookutta⏎                                       →  きのうemail�
 
 ## Contents
 
+- [Screens](#screens)
 - [Why we made it](#why-we-made-it)
 - [Install](#install): [Mac](#mac) · [Windows](#windows) · [iOS](#ios) · [Android](#android)
 - [Keys](#keys): Mac ([language switch keys](#language-switch-keys) · [typo guesses](#typo-guesses) · [undo after commit, and learning](#undo-after-commit-and-learning) · [text replacements](#text-replacements) · [pause](#pause) · [vim](#vim)) · [Windows](#windows-1) · [iOS](#ios-1)
@@ -71,6 +72,24 @@ kinouemailwookutta⏎                                       →  きのうemail�
 - [Privacy](#privacy)
 - [KoEnJa and Araso](#koenja-and-araso)
 - [Report a problem](#report-a-problem) · [Code signing policy](#code-signing-policy) · [License](#license)
+
+## Screens
+
+The iPhone and Android apps (iOS 1.0.20, Android 0.2.12). From the left: typing, Home, Dictionary, Settings.
+
+<p align="center">
+  <img src="docs/captures/ios-typing.jpg" width="190" alt="iPhone: typing">
+  <img src="docs/captures/ios-home.jpg" width="190" alt="iPhone: Home">
+  <img src="docs/captures/ios-dictionary.jpg" width="190" alt="iPhone: Dictionary">
+  <img src="docs/captures/ios-settings.jpg" width="190" alt="iPhone: Settings">
+</p>
+
+<p align="center">
+  <img src="docs/captures/android-typing.jpg" width="190" alt="Android: typing">
+  <img src="docs/captures/android-home.jpg" width="190" alt="Android: Home">
+  <img src="docs/captures/android-dictionary.jpg" width="190" alt="Android: Dictionary">
+  <img src="docs/captures/android-settings.jpg" width="190" alt="Android: Settings">
+</p>
 
 ## Why we made it
 

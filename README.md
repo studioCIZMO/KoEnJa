@@ -61,6 +61,7 @@ kinouemailwookutta⏎                                       →  きのうemail�
 
 ## 목차
 
+- [화면](#화면)
 - [만든 이유](#만든-이유)
 - [설치](#설치): [Mac](#mac) · [Windows](#windows) · [iOS](#ios) · [Android](#android)
 - [키](#키): Mac([언어 바꾸기 키](#언어-바꾸기-키) · [오타 추측](#오타-추측) · [확정한 뒤에 고치기와 학습](#확정한-뒤에-고치기와-학습) · [텍스트 대치](#텍스트-대치) · [일시정지](#일시정지) · [vim](#vim)) · [Windows](#windows-1) · [iOS](#ios-1)
@@ -71,6 +72,24 @@ kinouemailwookutta⏎                                       →  きのうemail�
 - [개인정보](#개인정보)
 - [KoEnJa와 Araso](#koenja와-araso)
 - [문제 보고](#문제-보고) · [코드 서명 정책](#코드-서명-정책) · [라이선스](#라이선스)
+
+## 화면
+
+iPhone과 Android 앱의 화면입니다(iOS 1.0.20, Android 0.2.12). 왼쪽부터 입력, 홈, 사전, 설정.
+
+<p align="center">
+  <img src="docs/captures/ios-typing.jpg" width="190" alt="iPhone: 입력">
+  <img src="docs/captures/ios-home.jpg" width="190" alt="iPhone: 홈">
+  <img src="docs/captures/ios-dictionary.jpg" width="190" alt="iPhone: 사전">
+  <img src="docs/captures/ios-settings.jpg" width="190" alt="iPhone: 설정">
+</p>
+
+<p align="center">
+  <img src="docs/captures/android-typing.jpg" width="190" alt="Android: 입력">
+  <img src="docs/captures/android-home.jpg" width="190" alt="Android: 홈">
+  <img src="docs/captures/android-dictionary.jpg" width="190" alt="Android: 사전">
+  <img src="docs/captures/android-settings.jpg" width="190" alt="Android: 설정">
+</p>
 
 ## 만든 이유
 

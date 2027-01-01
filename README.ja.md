@@ -61,6 +61,7 @@ kinouemailwookutta⏎                                       →  きのうemail�
 
 ## 目次
 
+- [画面](#画面)
 - [作った理由](#作った理由)
 - [インストール](#インストール)：[Mac](#mac) · [Windows](#windows) · [iOS](#ios) · [Android](#android)
 - [キー](#キー)：Mac（[言語切り替えキー](#言語切り替えキー) · [入力ミスの推測](#入力ミスの推測) · [確定したあとの修正と学習](#確定したあとの修正と学習) · [テキスト置換](#テキスト置換) · [一時停止](#一時停止) · [vim](#vim)） · [Windows](#windows-1) · [iOS](#ios-1)
@@ -71,6 +72,24 @@ kinouemailwookutta⏎                                       →  きのうemail�
 - [プライバシー](#プライバシー)
 - [KoEnJa と Araso](#koenja-と-araso)
 - [問題の報告](#問題の報告) · [コード署名ポリシー](#コード署名ポリシー) · [ライセンス](#ライセンス)
+
+## 画面
+
+iPhone と Android のアプリ画面です（iOS 1.0.20、Android 0.2.12）。左から入力、ホーム、辞書、設定。
+
+<p align="center">
+  <img src="docs/captures/ios-typing.jpg" width="190" alt="iPhone: 入力">
+  <img src="docs/captures/ios-home.jpg" width="190" alt="iPhone: ホーム">
+  <img src="docs/captures/ios-dictionary.jpg" width="190" alt="iPhone: 辞書">
+  <img src="docs/captures/ios-settings.jpg" width="190" alt="iPhone: 設定">
+</p>
+
+<p align="center">
+  <img src="docs/captures/android-typing.jpg" width="190" alt="Android: 入力">
+  <img src="docs/captures/android-home.jpg" width="190" alt="Android: ホーム">
+  <img src="docs/captures/android-dictionary.jpg" width="190" alt="Android: 辞書">
+  <img src="docs/captures/android-settings.jpg" width="190" alt="Android: 設定">
+</p>
 
 ## 作った理由
 
